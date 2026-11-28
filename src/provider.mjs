@@ -76,20 +76,32 @@ export function createProviderClass(deps) {
             this.panel = null;
         }
 
-        /** Status and voices from the server; the panel shows the result, a failure is also thrown for ST. */
-        async checkReady() {
-            const seq = ++this.checkSeq;
+        /** The newest check, which an overtaken one answers with. */
+        latestCheck = null;
+
+        /**
+         * Status and voices from the server; the panel shows the result, a
+         * failure is also thrown for ST. A check overtaken by a newer one
+         * (the address changed meanwhile) settles as the newer one does.
+         */
+        checkReady() {
+            const check = this.runCheck(++this.checkSeq);
+            this.latestCheck = check;
+            return check;
+        }
+
+        async runCheck(seq) {
             this.panel?.showStatus('checking', 'Checking the server...');
             try {
                 const address = normalizeAddress(this.settings.address);
                 const [status, voices] = await Promise.all([getStatus(address), getVoices(address)]);
-                if (seq !== this.checkSeq) return;
+                if (seq !== this.checkSeq) return this.latestCheck;
                 this.voices = voices;
                 const count = `${voices.length} voice${voices.length === 1 ? '' : 's'}`;
                 this.panel?.showStatus('ok', `Connected: model ${status.model}, ${count}`);
                 this.panel?.showAddVoice(status.uploads ? 'open' : 'needs-large');
             } catch (error) {
-                if (seq !== this.checkSeq) return;
+                if (seq !== this.checkSeq) return this.latestCheck;
                 this.voices = [];
                 this.panel?.showStatus('error', `Not connected. ${error}`);
                 this.panel?.showAddVoice('disconnected');

@@ -139,3 +139,14 @@ test('upload refused by the server: its reason shown, nothing cleared', async ()
     assert.match(seen.upload.at(-1)[1], /A voice named "Bob" exists/);
     assert.equal(seen.cleared, 0);
 });
+
+test('a check overtaken by a newer one answers as the newer one: no server, so both reject', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    const older = provider.checkReady();
+    provider.settings.address = 'http://127.0.0.1:1';
+    const newer = provider.checkReady();
+    await assert.rejects(newer, /Could not reach/);
+    await assert.rejects(older, /Could not reach/);
+    assert.equal(seen.status.at(-1)[0], 'error');
+});
