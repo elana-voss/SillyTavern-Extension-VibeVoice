@@ -30,7 +30,7 @@ export const PANEL_HTML = `
 const ADD_NOTES = {
     disconnected: 'Connect to the server to add a voice.',
     'needs-large': 'Adding a voice needs the 1.5B model; this server runs the 0.5B, which has only its two built-in voices. Set model=1.5B in the server\'s settings.txt and start it again.',
-    open: 'The new voice can then be given to characters in the voice list below.',
+    open: 'The new voice can then be given to characters in the voice list above.',
 };
 
 /**

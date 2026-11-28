@@ -160,7 +160,7 @@ export function createProviderClass(deps) {
             try {
                 const added = await uploadVoice(normalizeAddress(this.settings.address), file, name, file.name);
                 this.panel?.clearUploadInputs();
-                this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list below.`);
+                this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list above.`);
             } catch (error) {
                 this.panel?.showUpload('error', String(error));
                 return;
