@@ -1,0 +1,11 @@
+{
+    "display_name": "VibeVoice TTS",
+    "loading_order": 20,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "elana-voss",
+    "version": "0.1.0",
+    "homePage": "https://github.com/elana-voss/SillyTavern-Extension-VibeVoice"
+}

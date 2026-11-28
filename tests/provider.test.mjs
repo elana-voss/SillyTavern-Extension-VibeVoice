@@ -1,0 +1,141 @@
+// The provider as ST calls it, against the fake server, with a fake panel
+// and fakes of ST's functions: what the panel and ST show in each state.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startFake, silentWav } from './fake-server.mjs';
+import { createProviderClass, DEFAULT_ADDRESS } from '../src/provider.mjs';
+
+let fake;
+before(async () => { fake = await startFake(); });
+after(async () => { await fake.close(); });
+
+/** A provider with a panel that records what it was told to show. */
+function make() {
+    const seen = { status: [], add: [], upload: [], cleared: 0, saved: 0, refreshed: 0, notified: [], played: [] };
+    const panel = {
+        bind: h => { seen.handlers = h; },
+        showStatus: (kind, text) => seen.status.push([kind, text]),
+        showAddVoice: mode => seen.add.push(mode),
+        showUpload: (kind, text) => seen.upload.push([kind, text]),
+        clearUploadInputs: () => { seen.cleared++; },
+        dispose: () => {},
+    };
+    const Provider = createProviderClass({
+        html: '<div></div>',
+        createPanel: () => panel,
+        saveSettings: () => { seen.saved++; },
+        refreshVoiceMap: async () => { seen.refreshed++; },
+        previewText: () => 'Preview.',
+        play: async blob => { seen.played.push(blob); },
+        notify: e => seen.notified.push(String(e)),
+    });
+    return { provider: new Provider(), seen };
+}
+
+beforeEach(() => {
+    fake.state.mode = 'ok';
+    fake.state.model = '1.5B';
+    fake.state.voices = [{ name: 'VCTK-p225-woman', voice_id: 'VCTK-p225-woman' }];
+});
+
+const wavFile = (name = 'a.wav') => new File([silentWav()], name, { type: 'audio/wav' });
+
+test('first use: the default address, an unknown saved key dropped', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ stray: 1 });
+    assert.deepEqual(provider.settings, { voiceMap: {}, address: DEFAULT_ADDRESS });
+});
+
+test('connected to the 1.5B: status names model and voice count, Add voice open', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address, voiceMap: { Alice: 'VCTK-p225-woman' } });
+    assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 1 voice']);
+    assert.equal(seen.add.at(-1), 'open');
+    assert.equal(seen.handlers.address, fake.address);
+});
+
+test('connected to the 0.5B: Add voice says it needs the 1.5B', async () => {
+    fake.state.model = '0.5B';
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    assert.equal(seen.add.at(-1), 'needs-large');
+});
+
+test('no server: loadSettings still completes, the panel says why, checkReady throws it for ST', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: 'http://127.0.0.1:1' });
+    assert.equal(seen.status.at(-1)[0], 'error');
+    assert.match(seen.status.at(-1)[1], /^Not connected\. Could not reach the VibeVoice server/);
+    assert.equal(seen.add.at(-1), 'disconnected');
+    await assert.rejects(provider.checkReady(), /Could not reach/);
+});
+
+test('voices for ST\'s list; getVoice finds one added since and refuses one that is gone', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ address: fake.address });
+    assert.deepEqual(await provider.fetchTtsVoiceObjects(),
+        [{ name: 'VCTK-p225-woman', voice_id: 'VCTK-p225-woman', lang: 'en-US' }]);
+    fake.state.voices.push({ name: 'New', voice_id: 'New' });
+    assert.equal((await provider.getVoice('New')).voice_id, 'New');
+    await assert.rejects(provider.getVoice('Gone'), /The voice "Gone" is not on the VibeVoice server/);
+});
+
+test('generateTts answers the audio Response ST queues', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ address: fake.address });
+    const response = await provider.generateTts('Hello.', 'VCTK-p225-woman');
+    assert.equal((await response.blob()).type, 'audio/wav');
+});
+
+test('a preview plays, and its failure is shown as a toast, not thrown', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    await provider.previewTtsVoice('VCTK-p225-woman');
+    assert.equal(seen.played.length, 1);
+    await provider.previewTtsVoice('Gone');
+    assert.match(seen.notified[0], /The voice "Gone" is not on the VibeVoice server/);
+});
+
+test('a new address is saved and checked; one that is not a web address is refused before any call', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: 'http://127.0.0.1:1' });
+    await provider.onAddressChange('localhost:8095');
+    assert.equal(seen.saved, 1);
+    assert.match(seen.status.at(-1)[1], /is not a web address/);
+    assert.equal(seen.refreshed, 0);
+    await provider.onAddressChange(` ${fake.address}/ `);
+    assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 1 voice']);
+    assert.equal(seen.refreshed, 1);
+});
+
+test('upload refused at entry: no file, not a WAV, a bad name', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    await provider.onUpload(null, 'Bob');
+    assert.deepEqual(seen.upload.at(-1), ['error', 'Choose a WAV file.']);
+    await provider.onUpload(wavFile('a.mp3'), 'Bob');
+    assert.match(seen.upload.at(-1)[1], /"a\.mp3" is not a WAV file/);
+    await provider.onUpload(wavFile(), 'Bob/1');
+    assert.match(seen.upload.at(-1)[1], /only ASCII letters/);
+    assert.equal(fake.state.voices.length, 1);
+});
+
+test('upload: the voice is added, the inputs cleared, status and ST\'s voice list refreshed', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    await provider.onUpload(wavFile(), '  My voice ');
+    assert.deepEqual(seen.upload.map(u => u[0]), ['busy', 'ok']);
+    assert.match(seen.upload.at(-1)[1], /Added the voice "My voice"/);
+    assert.equal(seen.cleared, 1);
+    assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 2 voices']);
+    assert.equal(seen.refreshed, 1);
+});
+
+test('upload refused by the server: its reason shown, nothing cleared', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    Object.assign(fake.state, { mode: 'refuse', status: 409 });
+    await provider.onUpload(wavFile(), 'Bob');
+    assert.match(seen.upload.at(-1)[1], /A voice named "Bob" exists/);
+    assert.equal(seen.cleared, 0);
+});

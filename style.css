@@ -1,0 +1,28 @@
+/* The VibeVoice panel in ST's TTS settings (src/panel.mjs). */
+.vibevoice-tts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vibevoice-tts-add {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vibevoice-tts-add[hidden] {
+    display: none;
+}
+
+.vibevoice-tts-hint {
+    opacity: 0.8;
+}
+
+.vibevoice-tts-error {
+    color: var(--warning, #e57373);
+}
+
+.vibevoice-tts .menu_button {
+    align-self: flex-start;
+}
