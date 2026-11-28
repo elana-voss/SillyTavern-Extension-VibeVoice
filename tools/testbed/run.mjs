@@ -41,7 +41,8 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const out = a.out ?? path.join(a.shots, `${a.stage}.log`);
 fs.mkdirSync(a.shots, { recursive: true });
 const lines = [];
-const log = (...parts) => lines.push(parts.join(' '));
+const t0 = Date.now();
+const log = (...parts) => lines.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${parts.join(' ')}`);
 const summary = (...parts) => { log(...parts); console.log(parts.join(' ')); };
 
 // The extension as ST loads a third-party one.
@@ -62,14 +63,22 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
 page.on('pageerror', e => log('PAGEERROR', e.message));
 page.on('console', m => { if (m.type() === 'error') log('CONSOLE', m.text().slice(0, 200)); });
 const renders = [];
-page.on('response', async r => {
-    if (new URL(r.url()).host !== serverHost) return;
+// Sizes from the finished request: the page has read the body by then, so
+// response.body() is not available to the run.
+page.on('request', q => { if (q.method() === 'POST' && q.url().endsWith('/render')) log('RENDER SENT', (q.postData() ?? '').slice(0, 60)); });
+page.on('requestfinished', async q => {
+    if (new URL(q.url()).host !== serverHost) return;
+    const r = await q.response();
+    if (!r) return;
     const type = r.headers()['content-type'] ?? '';
-    const route = `${r.request().method()} ${new URL(r.url()).pathname}`;
+    const route = `${q.method()} ${new URL(q.url()).pathname}`;
     let size = '';
     if (route === 'POST /render') {
-        size = String((await r.body().catch(() => Buffer.alloc(0))).length);
+        size = String((await q.sizes()).responseBodySize);
         renders.push({ status: r.status(), type, size: Number(size) });
+        const sent = JSON.parse(q.postData() ?? '{}');
+        renders[renders.length - 1].voice = sent.voice;
+        renders[renders.length - 1].text = String(sent.text).slice(0, 40);
     }
     log('HTTP', route, r.status(), type, size);
 });
@@ -95,6 +104,9 @@ try {
     await page.selectOption('#tts_provider', 'VibeVoice');
     await page.locator('#vibevoice_tts_panel').waitFor();
     if (!(await page.locator('#tts_enabled').isChecked())) await page.locator('#tts_enabled').check();
+    // ST's auto generation speaks a chat's first message as it opens, in the voice
+    // mapped before the run sets one: off, so each render is the narrate's own.
+    if (await page.locator('#tts_auto_generation').isChecked()) await page.locator('#tts_auto_generation').uncheck();
     await page.waitForFunction(() => !/Checking/.test(document.getElementById('vibevoice_tts_status')?.textContent ?? 'Checking'), null, { timeout: 20000 });
     summary('ADDRESS', await page.inputValue('#vibevoice_tts_address'));
     summary('STATUS', await panelText('vibevoice_tts_status'));
@@ -167,14 +179,22 @@ async function speak(charName, voice) {
         const c = SillyTavern.getContext();
         await c.selectCharacterById(c.characters.findIndex(x => x.name === n));
     }, charName);
-    await page.waitForFunction(n => SillyTavern.getContext().name2 === n && document.querySelectorAll('#chat .mes').length > 0, charName, { timeout: 20000 });
+    // name2 changes before ST redraws #chat: wait for the character's own last message.
+    await page.waitForFunction(n => {
+        const last = [...document.querySelectorAll('#chat .mes')].pop();
+        return SillyTavern.getContext().name2 === n && last?.querySelector('.name_text')?.textContent.trim() === n;
+    }, charName, { timeout: 20000 });
+    // ST rebuilds the voice map on a chat change: wait for the character's own row.
+    const select = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is("${charName}")`) }).locator('select');
+    await select.waitFor({ timeout: 20000 });
     await page.waitForTimeout(2500);
-    // The voice map row of the open chat's character: ST lists [Default], user, character.
-    const select = page.locator('.tts_voicemap_block_char select').nth(2);
+    const said = await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_text').textContent.trim());
     log('VOICE OPTIONS', (await select.locator('option').allInnerTexts().catch(() => [])).join('|'));
     if (voice) await select.selectOption(voice);
+    log('SELECTED', charName, voice);
     await page.waitForTimeout(500);
     const before = renders.length;
+    log('NARRATE', charName);
     // The narrate button shows on hover, which the open drawer covers.
     await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
     // ST plays TTS from a data: URL in #tts_audio.
@@ -185,5 +205,9 @@ async function speak(charName, voice) {
     const fresh = renders.slice(before);
     const audio = await page.evaluate(() => { const el = document.getElementById('tts_audio'); return el ? `${el.src.slice(0, 16)} at ${el.currentTime.toFixed(1)} s` : 'none'; });
     summary('SPOKE', charName, `voice=${voice ?? '(as mapped)'}`, `renders=${JSON.stringify(fresh)}`, `audio=${audio}`, `toasts=${JSON.stringify(await toasts())}`);
-    if (voice) check(played && fresh.length > 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44), `${charName} spoke with ${voice}`);
+    // Its own line, in the voice set: a render of another text or voice fails the check.
+    if (voice) {
+        check(played && fresh.length > 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
+            && r.voice === voice && said.startsWith(r.text.slice(0, 20))), `${charName} spoke with ${voice}`);
+    }
 }
