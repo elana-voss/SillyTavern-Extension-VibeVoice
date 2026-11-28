@@ -134,10 +134,19 @@ function notVibeVoice(address) {
     return new ServerError(`The program at ${address} is not a VibeVoice server. Check the Server address.`);
 }
 
+/** A signal aborted with a TimeoutError after `ms`; built by hand where the browser lacks AbortSignal.timeout. */
+function timeoutSignal(ms) {
+    if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('The time limit passed.', 'TimeoutError')), ms);
+    return controller.signal;
+}
+
 /** fetch, with a network failure or a time limit told in the user's words. */
 async function call(address, path, init, timeoutMs = 0) {
+    const signal = timeoutMs ? timeoutSignal(timeoutMs) : undefined;
     try {
-        return await fetch(address + path, timeoutMs ? { ...init, signal: AbortSignal.timeout(timeoutMs) } : init);
+        return await fetch(address + path, signal ? { ...init, signal } : init);
     } catch (e) {
         if (e?.name === 'TimeoutError') {
             throw new ServerError(`The VibeVoice server at ${address} did not answer within ${timeoutMs / 1000} seconds. A server just started may still be loading its model: its window says when it is ready.`);

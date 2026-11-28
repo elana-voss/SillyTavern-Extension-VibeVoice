@@ -109,3 +109,14 @@ test('voice names: ASCII letters, digits, space, - and _, 1 to 64 characters', (
     assert.match(checkVoiceName('Zoë'), /only ASCII letters/);
     assert.match(checkVoiceName('a'.repeat(65)), /at most 64/);
 });
+
+test('a browser without AbortSignal.timeout is still told the server did not answer in time', async () => {
+    fake.state.mode = 'hang';
+    const original = AbortSignal.timeout;
+    AbortSignal.timeout = undefined;
+    try {
+        assert.match(await failure(getStatus(fake.address, 50)), /did not answer within 0\.05 seconds/);
+    } finally {
+        AbortSignal.timeout = original;
+    }
+});
