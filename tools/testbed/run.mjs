@@ -1,13 +1,16 @@
 // One use of the extension in a test SillyTavern, driven in headless Chromium:
 // copies the extension into the bed's third-party extensions folder, selects
-// VibeVoice in the TTS settings and records what the panel shows; then per
-// stage:
-//   on      upload --wav as --name through the panel's file chooser, give the
-//           bed's first character a built-in voice (--voice) and the second
-//           the uploaded one, narrate each one's last message
+// VibeVoice in the TTS settings and checks what the panel shows (connected,
+// model, voices, Add voice open or why not); then per stage:
+//   on      upload --wav as --name through the panel's file chooser; preview
+//           --voice in ST's Available voices, press Reload, set a wrong
+//           Server address and back; give the bed's first character --voice
+//           and the second the uploaded one, narrate each one's last message
 //   upload  only the upload, then a picture of the TTS settings
 //   panel   only the picture of the TTS settings (e.g. under the 0.5B)
-//   off     with the server stopped: narrate the second character's message
+//   off     with the server stopped: narrate the second character's message,
+//           checking the toast that tells the user
+// A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
 // hides the characters) and two characters, which the run creates if absent.
@@ -44,6 +47,8 @@ const lines = [];
 const t0 = Date.now();
 const log = (...parts) => lines.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${parts.join(' ')}`);
 const summary = (...parts) => { log(...parts); console.log(parts.join(' ')); };
+let failed = false;
+const check = (ok, text) => { if (!ok) failed = true; summary(ok ? 'OK  ' : 'FAIL', text); };
 
 // The extension as ST loads a third-party one.
 const target = path.join(a.bed, 'public', 'scripts', 'extensions', 'third-party', 'SillyTavern-Extension-VibeVoice');
@@ -60,7 +65,24 @@ const { chromium } = createRequire(path.join(a.pw, 'package.json'))('playwright'
 const serverHost = new URL(a.server).host;
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
-page.on('pageerror', e => log('PAGEERROR', e.message));
+// A page error thrown in the extension's own code fails the run.
+page.on('pageerror', e => {
+    log('PAGEERROR', e.message);
+    if ((e.stack ?? '').includes('SillyTavern-Extension-VibeVoice')) check(false, `page error in the extension: ${e.message}`);
+});
+// Every toast as it appears: toastr removes one after a few seconds.
+await page.addInitScript(() => {
+    window.__toasts = [];
+    new MutationObserver(records => {
+        for (const r of records) {
+            for (const n of r.addedNodes) {
+                if (!(n instanceof Element)) continue;
+                for (const t of n.matches('.toast') ? [n] : n.querySelectorAll('.toast')) window.__toasts.push(t.textContent.replace(/\s+/g, ' ').trim());
+            }
+        }
+    }).observe(document, { childList: true, subtree: true });
+});
+let statusCalls = 0;
 page.on('console', m => { if (m.type() === 'error') log('CONSOLE', m.text().slice(0, 200)); });
 const renders = [];
 // Sizes from the finished request: the page has read the body by then, so
@@ -72,6 +94,7 @@ page.on('requestfinished', async q => {
     if (!r) return;
     const type = r.headers()['content-type'] ?? '';
     const route = `${q.method()} ${new URL(q.url()).pathname}`;
+    if (route === 'GET /status') statusCalls++;
     let size = '';
     if (route === 'POST /render') {
         size = String((await q.sizes()).responseBodySize);
@@ -83,10 +106,12 @@ page.on('requestfinished', async q => {
     log('HTTP', route, r.status(), type, size);
 });
 
-let failed = false;
-const check = (ok, text) => { if (!ok) failed = true; summary(ok ? 'OK  ' : 'FAIL', text); };
 const panelText = id => page.locator(`#${id}`).innerText();
-const toasts = async () => (await page.locator('#toast-container .toast').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+/** The toasts shown since the last call. */
+const toasts = () => page.evaluate(() => window.__toasts.splice(0));
+const statusIs = (re, ms = 20000) => page.waitForFunction(
+    source => new RegExp(source).test(document.getElementById('vibevoice_tts_status')?.textContent ?? ''), re.source, { timeout: ms },
+).then(() => true, () => false);
 const closeDialogs = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('Escape'); };
 
 try {
@@ -111,8 +136,10 @@ try {
     summary('ADDRESS', await page.inputValue('#vibevoice_tts_address'));
     summary('STATUS', await panelText('vibevoice_tts_status'));
     summary('ADD VOICE', await panelText('vibevoice_tts_add_note'), '| form hidden:', await page.locator('#vibevoice_tts_add_form').isHidden());
+    await checkPanel();
 
     if (a.stage === 'on' || a.stage === 'upload') await uploadThroughPanel();
+    if (a.stage === 'on') await useControls();
     if (a.stage !== 'on' && a.stage !== 'off') {
         await page.locator('#tts_settings').screenshot({ path: path.join(a.shots, `panel-${a.stage}.png`) });
     }
@@ -132,6 +159,55 @@ try {
     fs.writeFileSync(out, lines.join('\n') + '\n');
     console.log(`log: ${out}`);
     process.exit(failed ? 1 : 0);
+}
+
+/** What the panel tells the user: not reached (off), or the model, its voices and whether Add voice is open. */
+async function checkPanel() {
+    const status = await panelText('vibevoice_tts_status');
+    const note = await panelText('vibevoice_tts_add_note');
+    const formHidden = await page.locator('#vibevoice_tts_add_form').isHidden();
+    if (a.stage === 'off') {
+        check(status.startsWith('Not connected. Could not reach the VibeVoice server') && /Connect to the server/.test(note) && formHidden,
+            'panel: the server is not reached, Add voice says to connect, its form hidden');
+        return;
+    }
+    const m = /^Connected: model (0\.5B|1\.5B), (\d+) voices?$/.exec(status);
+    check(m && (m[1] === '1.5B' ? !formHidden : formHidden && m[2] === '2' && /needs the 1\.5B/.test(note)),
+        `panel: ${status}; Add voice ${formHidden ? `hidden: ${note}` : 'open'}`);
+}
+
+/** Preview in ST's Available voices, its Reload button and an edit of the Server address, each with what the panel shows. */
+async function useControls() {
+    const before = renders.length;
+    await toasts();
+    await page.click('#tts_voices');
+    const entry = page.locator('.voice_preview').filter({ has: page.locator(`b.voice_name:text-is("${a.voice}")`) });
+    await entry.locator('i.fa-play').click();
+    const rendered = await waitFor(() => renders.length > before, 180000);
+    const shown = await toasts();
+    const r = renders[before];
+    check(rendered && r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44 && r.voice === a.voice && shown.length === 0,
+        `preview of ${a.voice}: ${JSON.stringify(r ?? null)} toasts=${JSON.stringify(shown)}`);
+    await closeDialogs();
+
+    const calls = statusCalls;
+    await page.click('#tts_refresh');
+    const reloaded = await waitFor(() => statusCalls > calls, 20000) && await statusIs(/^Connected: model/);
+    check(reloaded, `Reload asks the server again: ${await panelText('vibevoice_tts_status')}`);
+
+    await page.fill('#vibevoice_tts_address', 'http://127.0.0.1:1');
+    check(await statusIs(/^Not connected\. Could not reach the VibeVoice server at http:\/\/127\.0\.0\.1:1\./),
+        `wrong address: ${await panelText('vibevoice_tts_status')}`);
+    await page.fill('#vibevoice_tts_address', a.server);
+    check(await statusIs(/^Connected: model 1\.5B/), `address set back: ${await panelText('vibevoice_tts_status')}`);
+}
+
+/** Polls a condition of the run's own state. */
+async function waitFor(condition, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(250)) {
+        if (condition()) return true;
+    }
+    return condition();
 }
 
 /** Creates the named characters the bed lacks, through ST's own API. */
@@ -198,16 +274,22 @@ async function speak(charName, voice) {
     // The narrate button shows on hover, which the open drawer covers.
     await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
     // ST plays TTS from a data: URL in #tts_audio.
-    const played = await page.waitForFunction(
+    // With the server stopped (no voice set) the wait is for the toast that tells the user.
+    const played = voice ? await page.waitForFunction(
         () => { const el = document.getElementById('tts_audio'); return el && el.src.startsWith('data:audio/') && el.currentTime > 0.5; },
-        null, { timeout: voice ? 180000 : 20000 },
-    ).then(() => true, () => false);
+        null, { timeout: 180000 },
+    ).then(() => true, () => false) : false;
+    if (!voice) await page.waitForFunction(() => window.__toasts.length > 0, null, { timeout: 20000 }).catch(() => { /* checked below: no toast */ });
+    const shown = await toasts();
     const fresh = renders.slice(before);
     const audio = await page.evaluate(() => { const el = document.getElementById('tts_audio'); return el ? `${el.src.slice(0, 16)} at ${el.currentTime.toFixed(1)} s` : 'none'; });
-    summary('SPOKE', charName, `voice=${voice ?? '(as mapped)'}`, `renders=${JSON.stringify(fresh)}`, `audio=${audio}`, `toasts=${JSON.stringify(await toasts())}`);
+    summary('SPOKE', charName, `voice=${voice ?? '(as mapped)'}`, `renders=${JSON.stringify(fresh)}`, `audio=${audio}`, `toasts=${JSON.stringify(shown)}`);
     // Its own line, in the voice set: a render of another text or voice fails the check.
     if (voice) {
         check(played && fresh.length > 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
             && r.voice === voice && said.startsWith(r.text.slice(0, 20))), `${charName} spoke with ${voice}`);
+    } else {
+        check(fresh.every(r => r.status !== 200) && shown.some(t => /VibeVoice server/.test(t)),
+            `server stopped: ${charName} not spoken, the user told ${JSON.stringify(shown)}`);
     }
 }
