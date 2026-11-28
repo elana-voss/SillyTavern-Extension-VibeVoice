@@ -5,11 +5,13 @@
 //   on      upload --wav as --name through the panel's file chooser; preview
 //           --voice in ST's Available voices, press Reload, set a wrong
 //           Server address and back; give the bed's first character --voice
-//           and the second the uploaded one, narrate each one's last message
+//           and the second the uploaded one, narrate each one's last message;
+//           then, the server's calls aborted, narrate again (the toast)
 //   upload  only the upload, then a picture of the TTS settings
 //   panel   only the picture of the TTS settings (e.g. under the 0.5B)
-//   off     with the server stopped: narrate the second character's message,
-//           checking the toast that tells the user
+//   off     with the server stopped: the panel's status, and narrating the
+//           second character's message (ST's own toast: no voice map without
+//           a ready provider)
 // A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
@@ -73,11 +75,17 @@ page.on('pageerror', e => {
 // Every toast as it appears: toastr removes one after a few seconds.
 await page.addInitScript(() => {
     window.__toasts = [];
+    // The first toast's container and the toast arrive in one batch: each counted once.
+    const seen = new WeakSet();
     new MutationObserver(records => {
         for (const r of records) {
             for (const n of r.addedNodes) {
                 if (!(n instanceof Element)) continue;
-                for (const t of n.matches('.toast') ? [n] : n.querySelectorAll('.toast')) window.__toasts.push(t.textContent.replace(/\s+/g, ' ').trim());
+                for (const t of n.matches('.toast') ? [n] : n.querySelectorAll('.toast')) {
+                    if (seen.has(t)) continue;
+                    seen.add(t);
+                    window.__toasts.push(t.textContent.replace(/\s+/g, ' ').trim());
+                }
             }
         }
     }).observe(document, { childList: true, subtree: true });
@@ -146,6 +154,10 @@ try {
     if (a.stage === 'on') {
         await speak('Seraphina', a.voice);
         await speak('Mira', a.name);
+        // The server gone mid-session, its voice map built: the browser's calls to it fail.
+        await page.route(`${a.server}/**`, r => r.abort('connectionrefused'));
+        await speak('Mira', null);
+        await page.unroute(`${a.server}/**`);
     } else if (a.stage === 'off') {
         await speak('Mira', null);
         summary('STATUS', await panelText('vibevoice_tts_status'));
@@ -266,8 +278,9 @@ async function speak(charName, voice) {
         return SillyTavern.getContext().name2 === n && last?.querySelector('.name_text')?.textContent.trim() === n;
     }, charName, { timeout: 20000 });
     // ST rebuilds the voice map on a chat change: wait for the character's own row.
+    // With the server stopped ST builds no map (checkReady fails): no row to wait for.
     const select = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is("${charName}")`) }).locator('select');
-    await select.waitFor({ timeout: 20000 });
+    if (voice) await select.waitFor({ timeout: 20000 });
     await page.waitForTimeout(2500);
     const said = await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_text').textContent.trim());
     log('VOICE OPTIONS', (await select.locator('option').allInnerTexts().catch(() => [])).join('|'));
@@ -294,7 +307,10 @@ async function speak(charName, voice) {
         check(played && fresh.length > 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
             && r.voice === voice && said.startsWith(r.text.slice(0, 20))), `${charName} spoke with ${voice}`);
     } else {
-        check(fresh.every(r => r.status !== 200) && shown.some(t => /VibeVoice server/.test(t)),
+        // Off from the page load, ST builds no voice map and its own toast says so
+        // before the extension is called; the panel's status names the server.
+        const told = a.stage === 'off' ? /VibeVoice server|not in voicemap/ : /VibeVoice server/;
+        check(fresh.every(r => r.status !== 200) && shown.some(t => told.test(t)),
             `server stopped: ${charName} not spoken, the user told ${JSON.stringify(shown)}`);
     }
 }
