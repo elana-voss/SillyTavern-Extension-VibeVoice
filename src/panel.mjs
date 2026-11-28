@@ -14,8 +14,12 @@ export const PANEL_HTML = `
     <h4>Add voice</h4>
     <div id="vibevoice_tts_add_note" class="vibevoice-tts-hint"></div>
     <div id="vibevoice_tts_add_form" class="vibevoice-tts-add">
-        <label for="vibevoice_tts_file">WAV file: a few seconds of one person speaking, at most 60 seconds</label>
-        <input id="vibevoice_tts_file" type="file" accept=".wav,audio/wav,audio/x-wav">
+        <div id="vibevoice_tts_file_hint">WAV file: a few seconds of one person speaking, at most 60 seconds</div>
+        <div class="vibevoice-tts-file">
+            <label id="vibevoice_tts_choose" for="vibevoice_tts_file" class="menu_button" role="button" tabindex="0" aria-describedby="vibevoice_tts_file_hint">Choose WAV file</label>
+            <span id="vibevoice_tts_file_name"></span>
+        </div>
+        <input id="vibevoice_tts_file" type="file" accept=".wav,audio/wav,audio/x-wav" hidden>
         <label for="vibevoice_tts_name">Name: letters, digits, spaces, - and _</label>
         <input id="vibevoice_tts_name" type="text" class="text_pole" maxlength="64" autocomplete="off" spellcheck="false">
         <button id="vibevoice_tts_upload" type="button" class="menu_button">Upload</button>
@@ -53,6 +57,16 @@ export function createPanel(doc = document) {
     const onNameKey = event => {
         if (event.key === 'Enter') onUploadClick();
     };
+    // ST hides every file input; its label, styled as a button, opens the picker.
+    const choose = $('vibevoice_tts_choose');
+    const fileName = $('vibevoice_tts_file_name');
+    const onFileChange = () => { fileName.textContent = file.files?.[0]?.name ?? ''; };
+    const onChooseKey = event => {
+        if ((event.key === 'Enter' || event.key === ' ') && !file.disabled) {
+            event.preventDefault();
+            file.click();
+        }
+    };
 
     return {
         bind(h) {
@@ -61,6 +75,8 @@ export function createPanel(doc = document) {
             address.addEventListener('input', onAddressInput);
             upload.addEventListener('click', onUploadClick);
             name.addEventListener('keydown', onNameKey);
+            file.addEventListener('change', onFileChange);
+            choose.addEventListener('keydown', onChooseKey);
         },
         showStatus(kind, text) {
             status.textContent = text;
@@ -73,12 +89,14 @@ export function createPanel(doc = document) {
         showUpload(kind, text) {
             const busy = kind === 'busy';
             for (const el of [file, name, upload]) el.disabled = busy;
+            choose.classList.toggle('disabled', busy);
             upload.textContent = busy ? 'Uploading...' : 'Upload';
             result.textContent = text;
             result.className = `vibevoice-tts-${kind}`;
         },
         clearUploadInputs() {
             file.value = '';
+            fileName.textContent = '';
             name.value = '';
         },
         dispose() {
@@ -86,6 +104,8 @@ export function createPanel(doc = document) {
             address.removeEventListener('input', onAddressInput);
             upload.removeEventListener('click', onUploadClick);
             name.removeEventListener('keydown', onNameKey);
+            file.removeEventListener('change', onFileChange);
+            choose.removeEventListener('keydown', onChooseKey);
             handlers = null;
         },
     };

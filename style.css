@@ -26,3 +26,15 @@
 .vibevoice-tts .menu_button {
     align-self: flex-start;
 }
+
+.vibevoice-tts-file {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.vibevoice-tts-file .menu_button {
+    width: auto;
+    white-space: nowrap;
+}
