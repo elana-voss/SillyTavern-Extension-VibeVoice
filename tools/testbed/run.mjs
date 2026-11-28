@@ -189,6 +189,9 @@ async function useControls() {
     check(rendered && r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44 && r.voice === a.voice && shown.length === 0,
         `preview of ${a.voice}: ${JSON.stringify(r ?? null)} toasts=${JSON.stringify(shown)}`);
     await closeDialogs();
+    // Escape closes the Extensions drawer too.
+    if (!(await page.locator('#tts_refresh').isVisible())) await page.click('#extensions-settings-button .drawer-toggle');
+    await page.locator('#tts_refresh').waitFor({ state: 'visible' });
 
     const calls = statusCalls;
     await page.click('#tts_refresh');
