@@ -24,15 +24,15 @@ The VibeVoice part of the TTS settings shows:
   computer's network address instead, such as `http://192.168.1.20:8095`.
 - **Status**: `Connected: model 1.5B, 5 voices`, or why there is no
   connection and what to check.
-- **Add voice** (1.5B model only): choose a WAV file of a few seconds of one
-  person speaking (at most 60 seconds), give it a name (ASCII letters,
+- **Add voice** (1.5B model only): press **Choose WAV file** and pick a
+  recording of a few seconds of one person speaking (at most 60 seconds), give it a name (ASCII letters,
   digits, spaces, `-` and `_`) and press Upload. The server keeps it in its
   `voices` folder. With the 0.5B model, this part says that adding a voice
   needs the 1.5B.
 
 Each character's voice is chosen in the TTS settings' voice list, as for any
 provider. A voice can also be added without the extension: put a WAV file
-into the server's `voices` folder and press the TTS settings' Reload button.
+into the server's `voices` folder and press the TTS settings' **Reload** button.
 
 When a line cannot be spoken (the server is not running, busy or the voice
 was removed), SillyTavern shows why in a message at the corner of the screen.
@@ -41,8 +41,10 @@ was removed), SillyTavern shows why in a message at the corner of the screen.
 
 `npm test` runs the tests (Node 20 or later) against a fake of the server.
 `src/client.mjs` calls the server's HTTP API, `src/provider.mjs` is the
-provider SillyTavern's TTS extension calls, `src/panel.mjs` the panel, and
-`index.js` connects them to SillyTavern.
+provider SillyTavern's TTS extension calls, `src/panel.mjs` the panel,
+`src/player.mjs` plays a voice preview, and `index.js` connects them to
+SillyTavern. `tools/testbed/run.mjs` uses the extension once in a test
+SillyTavern in a headless browser (its head says how).
 
 ## Licence
 
