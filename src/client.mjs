@@ -2,13 +2,28 @@
 // "HTTP API"), called from the browser: GET /status, GET /voices, POST
 // /render, POST /voices. Each failure becomes a ServerError whose message
 // tells the user what happened and what to do; no ST import, so the tests
-// run it in Node against tests/fake-server.mjs.
+// run it in Node against tests/fake-server.mjs. The server's limits (largest
+// request, waiting renders, longest voice, longest name) come from its
+// /status as Limits, so no number of the server is written here.
 
 /** An error whose text is shown to the user as is (ST prints `String(error)`). */
 export class ServerError extends Error {
     toString() {
         return this.message;
     }
+}
+
+/**
+ * @typedef {object} Limits the server's, from GET /status
+ * @property {number} requestBytes the largest request (an uploaded WAV) it takes
+ * @property {number} waitingRenders how many renders may wait while one runs
+ * @property {number} voiceSeconds the longest WAV it takes as a voice
+ * @property {number} nameChars the longest voice name
+ */
+
+/** A size in bytes as the user reads it, in MB. */
+export function megabytes(bytes) {
+    return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 /** How long /status and /voices may take before the user is told. */
@@ -38,11 +53,12 @@ export function normalizeAddress(text) {
  * Why a voice name is refused, or null when the server takes it (its
  * Windows device names, such as CON, the server refuses with its reason).
  * @param {string} name
+ * @param {Limits} limits
  * @returns {string|null}
  */
-export function checkVoiceName(name) {
+export function checkVoiceName(name, limits) {
     if (!name) return 'Enter a name for the voice.';
-    if (name.length > 64) return 'A voice name has at most 64 characters.';
+    if (name.length > limits.nameChars) return `A voice name has at most ${limits.nameChars} characters.`;
     if (!/^[A-Za-z0-9 _-]+$/.test(name)) return 'A voice name holds only ASCII letters, digits, spaces, - and _.';
     return null;
 }
@@ -51,14 +67,26 @@ export function checkVoiceName(name) {
  * GET /status.
  * @param {string} address
  * @param {number} [timeoutMs]
- * @returns {Promise<{model: string, voices: number, uploads: boolean}>}
+ * @returns {Promise<{model: string, voices: number, uploads: boolean, limits: Limits}>}
  */
 export async function getStatus(address, timeoutMs = CHECK_TIMEOUT_MS) {
     const body = await getJson(address, '/status', timeoutMs);
-    if (!body || typeof body.model !== 'string' || typeof body.voices !== 'number' || typeof body.uploads !== 'boolean') {
+    const limitFields = ['max_request_bytes', 'max_waiting_renders', 'max_voice_seconds', 'max_name_chars'];
+    if (!body || typeof body.model !== 'string' || typeof body.voices !== 'number' || typeof body.uploads !== 'boolean'
+        || !limitFields.every(f => typeof body[f] === 'number')) {
         throw notVibeVoice(address);
     }
-    return { model: body.model, voices: body.voices, uploads: body.uploads };
+    return {
+        model: body.model,
+        voices: body.voices,
+        uploads: body.uploads,
+        limits: {
+            requestBytes: body.max_request_bytes,
+            waitingRenders: body.max_waiting_renders,
+            voiceSeconds: body.max_voice_seconds,
+            nameChars: body.max_name_chars,
+        },
+    };
 }
 
 /**
@@ -81,9 +109,10 @@ export async function getVoices(address, timeoutMs = CHECK_TIMEOUT_MS) {
  * @param {string} address
  * @param {string} text
  * @param {string} voiceId
+ * @param {Limits|null} limits the last status's; null names no number when busy
  * @returns {Promise<Response>}
  */
-export async function render(address, text, voiceId) {
+export async function render(address, text, voiceId, limits) {
     const response = await call(address, '/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -95,7 +124,8 @@ export async function render(address, text, voiceId) {
             throw new ServerError(`The voice "${voiceId}" is not on the VibeVoice server. Choose another voice for this character in the TTS settings.`);
         }
         if (response.status === 503) {
-            throw new ServerError('The VibeVoice server is busy with other lines; this one was not spoken. It speaks one line at a time and holds up to three more.');
+            const holds = limits ? ` It speaks one line at a time and holds up to ${limits.waitingRenders} more.` : '';
+            throw new ServerError(`The VibeVoice server is busy with other lines; this one was not spoken.${holds}`);
         }
         throw new ServerError(`The VibeVoice server could not speak this line: ${message ?? `it answered with status ${response.status}`}`);
     }
@@ -112,9 +142,10 @@ export async function render(address, text, voiceId) {
  * @param {Blob} file
  * @param {string} name already checked by checkVoiceName
  * @param {string} fileName
+ * @param {Limits} limits the last status's
  * @returns {Promise<{name: string, voice_id: string}>}
  */
-export async function uploadVoice(address, file, name, fileName) {
+export async function uploadVoice(address, file, name, fileName, limits) {
     const form = new FormData();
     form.append('name', name);
     form.append('file', file, fileName);
@@ -122,7 +153,7 @@ export async function uploadVoice(address, file, name, fileName) {
     if (!response.ok) {
         const message = await errorText(response);
         if (response.status === 409) throw new ServerError(`A voice named "${name}" exists; choose another name.`);
-        if (response.status === 413) throw new ServerError('The voice was not added: the file is larger than the server takes (64 MB).');
+        if (response.status === 413) throw new ServerError(`The voice was not added: the file is larger than the server takes (${megabytes(limits.requestBytes)}).`);
         throw new ServerError(`The voice was not added: ${message ?? `the server answered with status ${response.status}`}`);
     }
     const body = await response.json().catch(() => null);

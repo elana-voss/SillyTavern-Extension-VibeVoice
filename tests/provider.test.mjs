@@ -16,6 +16,7 @@ function make() {
         bind: h => { seen.handlers = h; },
         showStatus: (kind, text) => seen.status.push([kind, text]),
         showAddVoice: mode => seen.add.push(mode),
+        showLimits: limits => { seen.limits = limits; },
         showUpload: (kind, text) => seen.upload.push([kind, text]),
         clearUploadInputs: () => { seen.cleared++; },
         dispose: () => {},
@@ -51,6 +52,7 @@ test('connected to the 1.5B: status names model and voice count, Add voice open'
     await provider.loadSettings({ address: fake.address, voiceMap: { Alice: 'VCTK-p225-woman' } });
     assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 1 voice']);
     assert.equal(seen.add.at(-1), 'open');
+    assert.deepEqual(seen.limits, { requestBytes: 2 * 1024 * 1024, waitingRenders: 2, voiceSeconds: 30, nameChars: 20 });
     assert.equal(seen.handlers.address, fake.address);
 });
 
@@ -108,13 +110,17 @@ test('a new address is saved and checked; one that is not a web address is refus
     assert.equal(seen.refreshed, 1);
 });
 
-test('upload refused at entry: no file, not a WAV, a bad name', async () => {
+test('upload refused at entry: no file, not a WAV, larger or a name longer than the status allows, a bad name', async () => {
     const { provider, seen } = make();
     await provider.loadSettings({ address: fake.address });
     await provider.onUpload(null, 'Bob');
     assert.deepEqual(seen.upload.at(-1), ['error', 'Choose a WAV file.']);
     await provider.onUpload(wavFile('a.mp3'), 'Bob');
     assert.match(seen.upload.at(-1)[1], /"a\.mp3" is not a WAV file/);
+    await provider.onUpload(new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.wav'), 'Bob');
+    assert.deepEqual(seen.upload.at(-1), ['error', 'The file is larger than the server takes (2 MB).']);
+    await provider.onUpload(wavFile(), 'a'.repeat(21));
+    assert.match(seen.upload.at(-1)[1], /at most 20 characters/);
     await provider.onUpload(wavFile(), 'Bob/1');
     assert.match(seen.upload.at(-1)[1], /only ASCII letters/);
     assert.equal(fake.state.voices.length, 1);
@@ -129,6 +135,13 @@ test('upload: the voice is added, the inputs cleared, status and ST\'s voice lis
     assert.equal(seen.cleared, 1);
     assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 2 voices']);
     assert.equal(seen.refreshed, 1);
+});
+
+test('busy (503): the number of waiting renders the status gives is named', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ address: fake.address });
+    Object.assign(fake.state, { mode: 'refuse', status: 503, message: 'the server is busy' });
+    await assert.rejects(provider.generateTts('Hi.', 'VCTK-p225-woman'), /holds up to 2 more/);
 });
 
 test('upload refused by the server: its reason shown, nothing cleared', async () => {

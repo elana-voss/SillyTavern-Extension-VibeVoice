@@ -7,6 +7,9 @@ import {
     checkVoiceName, getStatus, getVoices, normalizeAddress, render, uploadVoice,
 } from '../src/client.mjs';
 
+/** The fake's limits as getStatus gives them. */
+const limits = { requestBytes: 2 * 1024 * 1024, waitingRenders: 2, voiceSeconds: 30, nameChars: 20 };
+
 let fake;
 before(async () => { fake = await startFake(); });
 after(async () => { await fake.close(); });
@@ -34,7 +37,7 @@ test('an address is trimmed and loses its trailing slash; one that is not http(s
 });
 
 test('status, voices, render and upload answered as the server does', async () => {
-    assert.deepEqual(await getStatus(fake.address), { model: '1.5B', voices: 1, uploads: true });
+    assert.deepEqual(await getStatus(fake.address), { model: '1.5B', voices: 1, uploads: true, limits });
     assert.deepEqual(await getVoices(fake.address), [{ name: 'VCTK-p225-woman', voice_id: 'VCTK-p225-woman' }]);
     const response = await render(fake.address, 'Hello.', 'VCTK-p225-woman');
     assert.equal((await response.blob()).type, 'audio/wav');
@@ -76,7 +79,8 @@ test('a voice no longer on the server: told to choose another', async () => {
 
 test('busy (503): told the line was not spoken and why', async () => {
     Object.assign(fake.state, { mode: 'refuse', status: 503, message: 'the server is busy' });
-    assert.match(await failure(render(fake.address, 'Hi.', 'x')), /busy with other lines; this one was not spoken/);
+    assert.match(await failure(render(fake.address, 'Hi.', 'x', limits)),
+        /busy with other lines; this one was not spoken\. It speaks one line at a time and holds up to 2 more\./);
 });
 
 test('a render that fails on the server (500): its reason is shown', async () => {
@@ -93,7 +97,7 @@ test('an upload refused: a taken name (409), a bad file (400) and a file too lar
     assert.equal(await failure(uploadVoice(fake.address, wav, 'Bob', 'b.wav')),
         'The voice was not added: the WAV file is longer than 60 seconds');
     Object.assign(fake.state, { status: 413, message: 'too large' });
-    assert.match(await failure(uploadVoice(fake.address, wav, 'Bob', 'b.wav')), /larger than the server takes/);
+    assert.match(await failure(uploadVoice(fake.address, wav, 'Bob', 'b.wav', limits)), /larger than the server takes \(2 MB\)/);
 });
 
 test('an error answer without the JSON message: its status is named', async () => {
@@ -103,11 +107,12 @@ test('an error answer without the JSON message: its status is named', async () =
     assert.match(await failure(getStatus(fake.address)), /answered with status 502/);
 });
 
-test('voice names: ASCII letters, digits, space, - and _, 1 to 64 characters', () => {
-    assert.equal(checkVoiceName('Alice_2 - calm'), null);
-    assert.match(checkVoiceName(''), /Enter a name/);
-    assert.match(checkVoiceName('Zoë'), /only ASCII letters/);
-    assert.match(checkVoiceName('a'.repeat(65)), /at most 64/);
+test('voice names: ASCII letters, digits, space, - and _, 1 to the longest name the status gives', () => {
+    assert.equal(checkVoiceName('Alice_2 - calm', limits), null);
+    assert.match(checkVoiceName('', limits), /Enter a name/);
+    assert.match(checkVoiceName('Zoë', limits), /only ASCII letters/);
+    assert.equal(checkVoiceName('a'.repeat(20), limits), null);
+    assert.match(checkVoiceName('a'.repeat(21), limits), /at most 20 characters/);
 });
 
 test('a browser without AbortSignal.timeout is still told the server did not answer in time', async () => {

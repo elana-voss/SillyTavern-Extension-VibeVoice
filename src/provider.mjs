@@ -2,21 +2,20 @@
 // tts/index.js: settingsHtml, loadSettings, checkReady, onRefreshClick,
 // fetchTtsVoiceObjects, getVoice, previewTtsVoice, generateTts, dispose),
 // and what the panel shows in each state. ST's functions and the panel come
-// in as `deps`, so the tests run it in Node with fakes of both.
+// in as `deps`, so the tests run it in Node with fakes of both. The server's
+// limits are those of the last status check (null while not connected).
 import {
-    checkVoiceName, getStatus, getVoices, normalizeAddress, render, ServerError, uploadVoice,
+    checkVoiceName, getStatus, getVoices, megabytes, normalizeAddress, render, ServerError, uploadVoice,
 } from './client.mjs';
 
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8095';
-
-/** The largest upload the server takes (its 64 MB request limit). */
-export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {object} Panel what src/panel.mjs draws
  * @property {(handlers: {address: string, onAddressChange: (text: string) => void, onUpload: (file: File|null, name: string) => void}) => void} bind
  * @property {(kind: 'checking'|'ok'|'error', text: string) => void} showStatus
  * @property {(mode: 'disconnected'|'needs-large'|'open') => void} showAddVoice
+ * @property {(limits: import('./client.mjs').Limits) => void} showLimits the longest voice and name
  * @property {(kind: 'busy'|'ok'|'error', text: string) => void} showUpload
  * @property {() => void} clearUploadInputs
  * @property {() => void} dispose
@@ -44,6 +43,8 @@ export function createProviderClass(deps) {
         voices = [];
         /** @type {Panel|null} */
         panel = null;
+        /** @type {import('./client.mjs').Limits|null} the server's, from the last status check */
+        limits = null;
         /** Counts status checks, so an older check's answer never replaces a newer one's. */
         checkSeq = 0;
         uploading = false;
@@ -97,12 +98,15 @@ export function createProviderClass(deps) {
                 const [status, voices] = await Promise.all([getStatus(address), getVoices(address)]);
                 if (seq !== this.checkSeq) return this.latestCheck;
                 this.voices = voices;
+                this.limits = status.limits;
+                this.panel?.showLimits(status.limits);
                 const count = `${voices.length} voice${voices.length === 1 ? '' : 's'}`;
                 this.panel?.showStatus('ok', `Connected: model ${status.model}, ${count}`);
                 this.panel?.showAddVoice(status.uploads ? 'open' : 'needs-large');
             } catch (error) {
                 if (seq !== this.checkSeq) return this.latestCheck;
                 this.voices = [];
+                this.limits = null;
                 this.panel?.showStatus('error', `Not connected. ${error}`);
                 this.panel?.showAddVoice('disconnected');
                 throw error;
@@ -132,13 +136,13 @@ export function createProviderClass(deps) {
         }
 
         async generateTts(text, voiceId) {
-            return render(normalizeAddress(this.settings.address), text, voiceId);
+            return render(normalizeAddress(this.settings.address), text, voiceId, this.limits);
         }
 
         /** ST does not catch a preview's failure, so it is shown here. */
         async previewTtsVoice(voiceId) {
             try {
-                const response = await render(normalizeAddress(this.settings.address), deps.previewText('en-US'), voiceId);
+                const response = await render(normalizeAddress(this.settings.address), deps.previewText('en-US'), voiceId, this.limits);
                 await deps.play(await response.blob());
             } catch (error) {
                 deps.notify(error);
@@ -159,10 +163,12 @@ export function createProviderClass(deps) {
         async onUpload(file, rawName) {
             if (this.uploading) return;
             const name = String(rawName ?? '').trim();
-            const refusal = !file ? 'Choose a WAV file.'
-                : !/\.wav$/i.test(file.name) ? `"${file.name}" is not a WAV file (.wav).`
-                    : file.size > MAX_UPLOAD_BYTES ? 'The file is larger than the server takes (64 MB).'
-                        : checkVoiceName(name);
+            const limits = this.limits;
+            const refusal = !limits ? 'Connect to the server to add a voice.'
+                : !file ? 'Choose a WAV file.'
+                    : !/\.wav$/i.test(file.name) ? `"${file.name}" is not a WAV file (.wav).`
+                        : file.size > limits.requestBytes ? `The file is larger than the server takes (${megabytes(limits.requestBytes)}).`
+                            : checkVoiceName(name, limits);
             if (refusal) {
                 this.panel?.showUpload('error', refusal);
                 return;
@@ -170,7 +176,7 @@ export function createProviderClass(deps) {
             this.uploading = true;
             this.panel?.showUpload('busy', `Adding "${name}"...`);
             try {
-                const added = await uploadVoice(normalizeAddress(this.settings.address), file, name, file.name);
+                const added = await uploadVoice(normalizeAddress(this.settings.address), file, name, file.name, limits);
                 this.panel?.clearUploadInputs();
                 this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list above.`);
             } catch (error) {

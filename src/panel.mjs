@@ -1,6 +1,7 @@
 // The VibeVoice panel inside ST's TTS settings: Server address, Status and
 // Add voice (a WAV file, a name, Upload). It only draws what the provider
-// (src/provider.mjs) tells it and passes the user's input back.
+// (src/provider.mjs) tells it, the server's limits from its status included,
+// and passes the user's input back.
 
 /** How long typing in the address field pauses before the address is used. */
 const ADDRESS_PAUSE_MS = 800;
@@ -14,14 +15,14 @@ export const PANEL_HTML = `
     <h4>Add voice</h4>
     <div id="vibevoice_tts_add_note" class="vibevoice-tts-hint"></div>
     <div id="vibevoice_tts_add_form" class="vibevoice-tts-add">
-        <div id="vibevoice_tts_file_hint">WAV file: a few seconds of one person speaking, at most 60 seconds</div>
+        <div id="vibevoice_tts_file_hint">WAV file: a few seconds of one person speaking</div>
         <div class="vibevoice-tts-file">
             <label id="vibevoice_tts_choose" for="vibevoice_tts_file" class="menu_button" role="button" tabindex="0" aria-describedby="vibevoice_tts_file_hint">Choose WAV file</label>
             <span id="vibevoice_tts_file_name"></span>
         </div>
         <input id="vibevoice_tts_file" type="file" accept=".wav,audio/wav,audio/x-wav" hidden>
         <label for="vibevoice_tts_name">Name: letters, digits, spaces, - and _</label>
-        <input id="vibevoice_tts_name" type="text" class="text_pole" maxlength="64" autocomplete="off" spellcheck="false">
+        <input id="vibevoice_tts_name" type="text" class="text_pole" autocomplete="off" spellcheck="false">
         <button id="vibevoice_tts_upload" type="button" class="menu_button">Upload</button>
         <div id="vibevoice_tts_upload_result" role="status" aria-live="polite"></div>
     </div>
@@ -85,6 +86,11 @@ export function createPanel(doc = document) {
         showAddVoice(mode) {
             $('vibevoice_tts_add_note').textContent = ADD_NOTES[mode];
             $('vibevoice_tts_add_form').hidden = mode !== 'open';
+        },
+        showLimits(limits) {
+            $('vibevoice_tts_file_hint').textContent =
+                `WAV file: a few seconds of one person speaking, at most ${limits.voiceSeconds} seconds`;
+            name.maxLength = limits.nameChars;
         },
         showUpload(kind, text) {
             const busy = kind === 'busy';

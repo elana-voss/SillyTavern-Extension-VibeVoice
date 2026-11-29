@@ -1,7 +1,8 @@
 // A fake of the VibeVoice server's HTTP API for the tests: answers like the
 // real one, or fails in each way the real one (or the network) can. `mode`
 // is set per test: ok, refuse (status + JSON error), not-json, hang, drop,
-// not-audio, bad-shape.
+// not-audio, bad-shape. Its limits differ from the real server's, so a test
+// shows the extension takes them from /status.
 import http from 'node:http';
 
 /** A WAV of 0.1 s of silence, 16 kHz mono 16-bit. */
@@ -34,6 +35,7 @@ export async function startFake() {
         message: 'the engine failed',
         model: '1.5B',
         voices: [{ name: 'VCTK-p225-woman', voice_id: 'VCTK-p225-woman' }],
+        limits: { max_request_bytes: 2 * 1024 * 1024, max_waiting_renders: 2, max_voice_seconds: 30, max_name_chars: 20 },
     };
     const requests = [];
     const sockets = new Set();
@@ -80,7 +82,7 @@ function answer(state, req, res, body) {
     const route = `${req.method} ${req.url}`;
     if (route === 'GET /status') {
         return send(res, 200, 'application/json', JSON.stringify({
-            model: state.model, voices: state.voices.length, uploads: state.model === '1.5B',
+            model: state.model, voices: state.voices.length, uploads: state.model === '1.5B', ...state.limits,
         }));
     }
     if (route === 'GET /voices') return send(res, 200, 'application/json', JSON.stringify(state.voices));
