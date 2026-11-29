@@ -1,5 +1,5 @@
 // Stage voicemap05 of run.mjs: every assignment ST's TTS voice map offers,
-// Carter and Emma alternated so each case is heard in the voice it should
+// run.mjs's two --voices alternated so each case is heard in the voice it should
 // have (the voice read from each /render request): the [Default Voice] row
 // (/speak as "SillyTavern System", ST tts index.js onNarrateText); a
 // character set to [Default Voice] (falls back to it); each character, in a
@@ -10,7 +10,8 @@
 // on [Default Voice] (ST's info toast, no render); /speak with a character
 // not in the chat (ST's toast "not in voicemap": ST restores the chat's map
 // before its queue reads it, an ST fault) and with a name in no map (ST's
-// toast). `t` is run.mjs's bed: its page, records and helpers.
+// toast). Each case sets up its own chat, switches, message and rows, so
+// run.mjs's --case runs it alone. `t` is run.mjs's bed: its page, records and helpers.
 
 const DEFAULT = '[Default Voice]';
 const DISABLED = 'disabled';
@@ -19,63 +20,66 @@ const LINE = 'Mira speaks this line for the voice map.';
 const MIXED = '"Straight quotes open it," she said. *She lifts the lantern.* «Guillemets close it.»';
 const USER_LINE = '"Persona quotes first," I answer, and wait.';
 
-/** Runs every case in turn. */
-export async function everyAssignment(t) {
-    const { CARTER: C, EMMA: E } = t;
-    await t.addMessage('Mira', LINE);
-    await setRows(t, { [DEFAULT]: E, Mira: C });
-    await hear(t, '[Default Voice] (/speak as SillyTavern System)', speakAs('SillyTavern System', 'The system speaks in the default voice.'), [['The system', E]]);
-    await setRows(t, { [DEFAULT]: C, Mira: DEFAULT });
-    await hear(t, 'Mira on [Default Voice] falls back to it', narrateLast, [['Mira speaks', C]]);
-    await setRows(t, { [DEFAULT]: C, Mira: E });
-    await hear(t, 'Mira in her own voice', narrateLast, [['Mira speaks', E]]);
-    await t.openChat('Seraphina', C);
-    await hear(t, 'Seraphina in her own voice', narrateLast, [['', C]]);
-    await t.openChat('Mira');
+const NARRATE_USER = '#tts_narrate_user';
+const MULTI = ['#tts_multi_voice_enabled', '#tts_pass_asterisks'];
+const PARTS = ['Mira ("Quotes")', 'Mira (*Text inside asterisks*)', 'Mira (Other text)'];
+
+/**
+ * A case: `prepare` names the chat (Mira's unless named), the switches on (the
+ * rest off), the message added (`user`: the persona's) and the rows, each a
+ * function of the two voices [a, b]; then `hear` with the act and what is wanted.
+ */
+const assignment = (name, label, prep, act, want) => ({
+    name,
+    async run(t) {
+        const [a, b] = t.VOICES;
+        const { chat = 'Mira', on = [], message = null, user = false, rows = () => ({}) } = prep;
+        await t.openChat(chat);
+        await switches(t, on);
+        if (message) await t.pushMessage(message, { user });
+        await setRows(t, rows(a, b));
+        await hear(t, typeof label === 'function' ? label(a, b) : label, act, typeof want === 'function' ? want(a, b) : want);
+    },
+});
+
+/** A multi-voice case: `alone` in the first voice, the other two parts in the second. */
+const multiPart = (name, alone) => assignment(name, a => `multi-voice, ${alone} in ${a}`,
+    { on: MULTI, message: MIXED, rows: (a, b) => Object.fromEntries(PARTS.map(r => [r, r === alone ? a : b])) }, narrateLast,
+    (a, b) => {
+        const v = r => (r === alone ? a : b);
+        return [['Straight quotes', v(PARTS[0])], ['she said', v(PARTS[2])], ['She lifts', v(PARTS[1])], ['Guillemets', v(PARTS[0])]];
+    });
+
+/** Every case, in the order a full run takes them. */
+export const ASSIGNMENTS = [
+    assignment('default', '[Default Voice] (/speak as SillyTavern System)', { rows: (a, b) => ({ [DEFAULT]: b, Mira: a }) },
+        speakAs('SillyTavern System', 'The system speaks in the default voice.'), (a, b) => [['The system', b]]),
+    assignment('fallback', 'Mira on [Default Voice] falls back to it', { message: LINE, rows: a => ({ [DEFAULT]: a, Mira: DEFAULT }) },
+        narrateLast, a => [['Mira speaks', a]]),
+    assignment('own', 'Mira in her own voice', { message: LINE, rows: (a, b) => ({ [DEFAULT]: a, Mira: b }) },
+        narrateLast, (a, b) => [['Mira speaks', b]]),
+    assignment('seraphina', 'Seraphina in her own voice', { chat: 'Seraphina', rows: a => ({ Seraphina: a }) }, narrateLast, a => [['', a]]),
     // ST's fault, not the extension's: onNarrateText (tts index.js:181-206) loads the unrestricted map, queues
     // the job and restores the chat's map at once (initVoiceMap(false)); the queued part is read on the next
     // 1 s worker tick (processTtsQueue :636), when a provider that answers within the second has had the map
     // restored: ST's own toast, no render.
-    await hear(t, '/speak voice=Seraphina from Mira\'s chat (not in it; ST\'s fault: its toast)', speakAs('Seraphina', 'Seraphina is not in this chat.'), /Seraphina not in voicemap/);
-    await hear(t, '/speak voice=a name in no map', speakAs('Nobody Here', 'No one has this name.'), /Specified voice for Nobody Here was not found/);
-
-    await setRows(t, { User: C, Mira: E });
-    await toggle(t, '#tts_narrate_user', true);
-    await pushMessage(t, 'The persona speaks this line in Carter.', true);
-    await hear(t, 'the user persona (Narrate user messages on)', narrateLast, [['The persona', C]]);
-
-    await setRows(t, { Mira: DISABLED });
-    await pushMessage(t, LINE, false);
-    await hear(t, 'Mira disabled', narrateLast, /TTS voice for Mira is disabled/);
-    await setRows(t, { [DEFAULT]: DISABLED, Mira: DEFAULT });
-    await hear(t, '[Default Voice] disabled, Mira on it', narrateLast, /TTS voice for Mira is disabled/);
-    await setRows(t, { [DEFAULT]: C, Mira: E });
-
-    await multiVoice(t);
-    await toggle(t, '#tts_narrate_user', false);
-    await group(t);
-}
-
-/** Under multi-voice each part row alone in Carter, the other two in Emma; the persona's rows too. */
-async function multiVoice(t) {
-    const { CARTER: C, EMMA: E } = t;
-    await toggle(t, '#tts_multi_voice_enabled', true);
-    await toggle(t, '#tts_pass_asterisks', true);
-    await pushMessage(t, MIXED, false);
-    const rows = ['Mira ("Quotes")', 'Mira (*Text inside asterisks*)', 'Mira (Other text)'];
-    for (const alone of rows) {
-        await setRows(t, Object.fromEntries(rows.map(r => [r, r === alone ? C : E])));
-        const v = r => (r === alone ? C : E);
-        await hear(t, `multi-voice, ${alone} in Carter`, narrateLast, [
-            ['Straight quotes', v(rows[0])], ['she said', v(rows[2])], ['She lifts', v(rows[1])], ['Guillemets', v(rows[0])],
-        ]);
-    }
-    await setRows(t, { 'User ("Quotes")': E, 'User (Other text)': C });
-    await pushMessage(t, USER_LINE, true);
-    await hear(t, 'multi-voice, the persona\'s Quotes in Emma, Other text in Carter', narrateLast, [['Persona quotes', E], ['I answer', C]]);
-    await toggle(t, '#tts_pass_asterisks', false);
-    await toggle(t, '#tts_multi_voice_enabled', false);
-}
+    assignment('speak-absent', '/speak voice=Seraphina from Mira\'s chat (not in it; ST\'s fault: its toast)', {},
+        speakAs('Seraphina', 'Seraphina is not in this chat.'), /Seraphina not in voicemap/),
+    assignment('speak-unknown', '/speak voice=a name in no map', {}, speakAs('Nobody Here', 'No one has this name.'), /Specified voice for Nobody Here was not found/),
+    assignment('persona', 'the user persona (Narrate user messages on)',
+        { on: [NARRATE_USER], message: 'The persona speaks this line.', user: true, rows: (a, b) => ({ User: a, Mira: b }) },
+        narrateLast, a => [['The persona', a]]),
+    assignment('disabled', 'Mira disabled', { message: LINE, rows: () => ({ Mira: DISABLED }) }, narrateLast, /TTS voice for Mira is disabled/),
+    assignment('default-disabled', '[Default Voice] disabled, Mira on it', { message: LINE, rows: () => ({ [DEFAULT]: DISABLED, Mira: DEFAULT }) },
+        narrateLast, /TTS voice for Mira is disabled/),
+    multiPart('multi-quotes', PARTS[0]),
+    multiPart('multi-asterisks', PARTS[1]),
+    multiPart('multi-other', PARTS[2]),
+    assignment('multi-persona', (a, b) => `multi-voice, the persona's Quotes in ${b}, Other text in ${a}`,
+        { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ 'User ("Quotes")': b, 'User (Other text)': a }) },
+        narrateLast, (a, b) => [['Persona quotes', b], ['I answer', a]]),
+    { name: 'group', run: t => group(t) },
+];
 
 /** A group chat of both characters, each in the voice opposite to the one-to-one cases. */
 async function group(t) {
@@ -100,48 +104,34 @@ async function group(t) {
         return c.groupId && c.groupId === c.groups.find(g => g.name === n)?.id && c.getCurrentChatId();
     }, GROUP, { timeout: 30000 });
     await page.waitForTimeout(1500);
-    await page.evaluate(async () => {
-        const c = SillyTavern.getContext();
-        for (const [who, mes] of [['Seraphina', 'Seraphina speaks in the group.'], ['Mira', 'Mira answers in the group.']]) {
-            const ch = c.characters.find(x => x.name === who);
-            const m = { name: who, original_avatar: ch.avatar, is_user: false, is_system: false, send_date: Date.now(), mes, extra: {} };
-            c.chat.push(m);
-            c.addOneMessage(m);
-        }
-        await c.saveChat();
-    });
-    await page.waitForTimeout(2500);
-    await setRows(t, { Seraphina: t.EMMA, Mira: t.CARTER });
+    await switches(t, []);
+    await t.pushMessage('Seraphina speaks in the group.', { as: 'Seraphina' });
+    await t.pushMessage('Mira answers in the group.', { as: 'Mira' });
+    await page.waitForTimeout(1500);
+    const [a, b] = t.VOICES;
+    await setRows(t, { Seraphina: b, Mira: a });
     const narrate = at => () => page.evaluate(i => [...document.querySelectorAll('#chat .mes')].at(i).querySelector('.mes_narrate').click(), at);
-    await hear(t, 'group: Seraphina', narrate(-2), [['Seraphina speaks', t.EMMA]]);
-    await hear(t, 'group: Mira', narrate(-1), [['Mira answers', t.CARTER]]);
+    await hear(t, 'group: Seraphina', narrate(-2), [['Seraphina speaks', b]]);
+    await hear(t, 'group: Mira', narrate(-1), [['Mira answers', a]]);
 }
 
 /** Sets voice map rows by their label; waits for each row (ST rebuilds the map on a chat or setting change). */
 async function setRows(t, rows) {
     for (const [label, voice] of Object.entries(rows)) {
-        const select = t.page.locator('.tts_voicemap_block_char').filter({ has: t.page.locator(`span:text-is('${label}')`) }).locator('select');
+        const select = t.voiceRow(label);
         await select.waitFor({ timeout: 20000 });
         await select.selectOption(voice);
     }
     await t.page.waitForTimeout(500);
 }
 
-async function toggle(t, id, on) {
-    if ((await t.page.locator(id).isChecked()) !== on) await t.page.locator(id).setChecked(on);
-    await t.page.waitForTimeout(2500);
-}
-
-/** Adds a message to the open chat: the persona's, else the character's (run.mjs's addMessage waits for the character's last message, which a persona's message hides). */
-async function pushMessage(t, text, user) {
-    await t.page.evaluate(async ([x, u]) => {
-        const c = SillyTavern.getContext();
-        const m = { name: u ? c.name1 : c.name2, is_user: u, is_system: false, send_date: Date.now(), mes: x, extra: {} };
-        c.chat.push(m);
-        c.addOneMessage(m);
-        await c.saveChat();
-    }, [text, user]);
-    await t.page.waitForTimeout(1000);
+/** The switches in `on` checked, NARRATE_USER and MULTI's others unchecked; ST rebuilds the map after a change. */
+async function switches(t, on) {
+    for (const id of [NARRATE_USER, ...MULTI]) {
+        if ((await t.page.locator(id).isChecked()) === on.includes(id)) continue;
+        await t.page.locator(id).setChecked(on.includes(id));
+        await t.page.waitForTimeout(2500);
+    }
 }
 
 function narrateLast(t) { return t.narrateLast(); }
@@ -157,7 +147,7 @@ function speakAs(name, text) {
  */
 async function hear(t, label, act, want) {
     const { page } = t;
-    await page.evaluate(() => { const el = document.getElementById('tts_audio'); if (el) { el.pause(); el.removeAttribute('src'); } });
+    await t.silence();
     await t.toasts();
     const [before, sentBefore] = [t.renders.length, t.sent()];
     await act(t);

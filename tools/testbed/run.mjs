@@ -12,15 +12,10 @@
 //   off     with the server stopped: the panel's status, and narrating the
 //           second character's message (ST's own toast: no voice map without
 //           a ready provider)
-//   voices05 under the 0.5B: the first character narrated in Carter, the
-//           second in Emma; one message under ST's multi-voice (quotes and
-//           other text in Emma, *asterisks* in Carter; ST's Pass Asterisks
-//           switched on for it and back off), each part rendered;
-//           then ST's Stop (TTS Playback) and a chat change during a render:
-//           the render's request aborted, nothing played, no toast, and the
-//           next narration rendered at once. Each render's time is logged.
-//   stops05 under the 0.5B: ST's seven stops during a render (stops.mjs)
-//   voicemap05 under the 0.5B: every voice map assignment (voicemap.mjs)
+//   stops05  ST's seven stops during a render (stops.mjs)
+//   voicemap05 every voice map assignment (voicemap.mjs)
+// Both in the two --voices (by default the 0.5B's Carter and Emma; under the
+// 1.5B two of its WAV voices); --case <name> runs one of their cases alone.
 // A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
@@ -30,18 +25,14 @@
 //
 // The bed: a temporary copy of a SillyTavern install, built by copy-st.mjs.
 //
-// Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05|stops05|voicemap05 --bed <ST folder>
-//   --pw <folder whose node_modules holds playwright> --shots <folder>
-//   [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
-//   [--wav <file>] [--name <new voice name>] [--voice <built-in voice>]
-//   [--serverlog <the server's console log>: stops05 counts its 499 lines]
+// Usage: USAGE below.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { sevenStops } from './stops.mjs';
-import { everyAssignment } from './voicemap.mjs';
+import { STOPS } from './stops.mjs';
+import { ASSIGNMENTS } from './voicemap.mjs';
 
 const { values: a } = parseArgs({
     options: {
@@ -49,19 +40,28 @@ const { values: a } = parseArgs({
         out: { type: 'string' }, st: { type: 'string', default: 'http://127.0.0.1:8001' },
         server: { type: 'string', default: 'http://127.0.0.1:8095' }, wav: { type: 'string' },
         name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
-        serverlog: { type: 'string' },
+        serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
 });
-const STAGES = ['on', 'upload', 'panel', 'off', 'voices05', 'stops05', 'voicemap05'];
-const CARTER = 'en-Carter_man';
-const EMMA = 'en-Emma';
-const MIXED = '"You came back," she said. *She sets the lantern on the table.* "The tea is still warm."';
+const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05 --bed <ST folder>
+  --pw <folder whose node_modules holds playwright> --shots <folder>
+  [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
+  [--wav <file>, on and upload need it] [--name <new voice name>] [--voice <built-in voice>]
+  [--voices <first>,<second>: stops05 and voicemap05, default en-Carter_man,en-Emma]
+  [--case <name>: one case of stops05 (${STOPS.map(c => c.name).join(' ')})
+                  or voicemap05 (${ASSIGNMENTS.map(c => c.name).join(' ')})]
+  [--serverlog <the server's console log>: stops05 counts its 499 lines]`;
+const CASES = { stops05: STOPS, voicemap05: ASSIGNMENTS };
+const STAGES = ['on', 'upload', 'panel', 'off', ...Object.keys(CASES)];
+const VOICES = a.voices.split(',').map(v => v.trim());
 const LONG = 'The road to the old mill runs along the river for three miles, past the orchards and the stone bridge. '
     + 'In the autumn the farmers bring their apples down that road in carts, and the children follow them, '
     + 'hoping for the ones that fall. By the time the carts reach the mill the sun is low, the water is dark, '
     + 'and the miller has lit the lamps in every window so the drivers can find the yard.';
-if (!STAGES.includes(a.stage) || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)) {
-    console.error('Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05 --bed <ST folder> --pw <playwright folder> --shots <folder> [--wav <file> for on/upload] [--name ...] [--out ...]');
+const cases = (CASES[a.stage] ?? []).filter(c => !a.case || c.name === a.case);
+if (!STAGES.includes(a.stage) || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)
+    || VOICES.length !== 2 || VOICES.some(v => !v) || (a.case && cases.length === 0)) {
+    console.error(USAGE);
     process.exit(2);
 }
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -152,6 +152,10 @@ const statusIs = (re, ms = 20000) => page.waitForFunction(
     source => new RegExp(source).test(document.getElementById('vibevoice_tts_status')?.textContent ?? ''), re.source, { timeout: ms },
 ).then(() => true, () => false);
 const closeDialogs = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('Escape'); };
+/** The voice map's select in the row labelled `label` (a character, [Default Voice], User or a multi-voice part). */
+const voiceRow = label => page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is('${label}')`) }).locator('select');
+/** #tts_audio stopped and emptied, so a check sees only audio started after it. */
+const silence = () => page.evaluate(() => { const el = document.getElementById('tts_audio'); if (el) { el.pause(); el.removeAttribute('src'); } });
 
 try {
     await page.goto(`${a.st}/`, { waitUntil: 'domcontentloaded' });
@@ -181,19 +185,13 @@ try {
     } else if (a.stage === 'off') {
         await speak('Mira', null);
         summary('STATUS', await panelText('vibevoice_tts_status'));
-    } else if (a.stage === 'voices05') {
-        await speak('Seraphina', CARTER);
-        await speak('Mira', EMMA);
-        await multiVoice();
-        await cancelDuring('Stop (TTS Playback)', () => page.evaluate(() => document.getElementById('ttsExtensionMenuItem').click()));
-        await cancelDuring('a chat change', () => openChat('Seraphina'));
-    } else if (a.stage === 'stops05' || a.stage === 'voicemap05') {
+    } else if (CASES[a.stage]) {
         const bed = {
             page, check, summary, log, toasts, waitFor, renders, aborted, sent: () => sent, closeDialogs, openTts,
-            addMessage, openChat, speak, narrateLast, CARTER, EMMA, LONG,
+            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, VOICES, LONG,
             cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
         };
-        await (a.stage === 'stops05' ? sevenStops(bed) : everyAssignment(bed));
+        for (const c of cases) await c.run(bed);
     }
 } catch (error) {
     failed = true;
@@ -317,13 +315,24 @@ async function uploadThroughPanel() {
 /** Opens the character's chat and adds a message of the character's with the text. */
 async function addMessage(charName, text) {
     await openChat(charName);
-    await page.evaluate(async t => {
+    await pushMessage(text);
+}
+
+/**
+ * Adds a message to the open chat and saves it: the persona's (`user`), the
+ * named member's (`as`, in a group), else the chat character's; `swipes` are
+ * earlier swipes, the text the one shown.
+ */
+async function pushMessage(text, { user = false, as = null, swipes = [] } = {}) {
+    await page.evaluate(async ([x, u, who, earlier]) => {
         const c = SillyTavern.getContext();
-        const mes = { name: c.name2, is_user: false, is_system: false, send_date: Date.now(), mes: t, extra: {} };
-        c.chat.push(mes);
-        c.addOneMessage(mes);
+        const m = { name: u ? c.name1 : (who ?? c.name2), is_user: u, is_system: false, send_date: Date.now(), mes: x, extra: {} };
+        if (who) m.original_avatar = c.characters.find(ch => ch.name === who).avatar;
+        if (earlier.length) Object.assign(m, { swipes: [...earlier, x], swipe_id: earlier.length, swipe_info: [...earlier, x].map(() => ({})) });
+        c.chat.push(m);
+        c.addOneMessage(m);
         await c.saveChat();
-    }, text);
+    }, [text, user, as, swipes]);
     await page.waitForTimeout(1000);
 }
 
@@ -332,53 +341,6 @@ async function narrateLast() {
     const before = sent;
     await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
     return waitFor(() => sent > before, 20000);
-}
-
-/** Mira's message under ST's multi-voice: quotes and other text in Emma, *asterisks* in Carter. */
-async function multiVoice() {
-    await addMessage('Mira', MIXED);
-    // ST drops the asterisks' marks before the split unless Pass Asterisks is on.
-    for (const id of ['#tts_multi_voice_enabled', '#tts_pass_asterisks']) if (!(await page.locator(id).isChecked())) await page.locator(id).check();
-    await page.waitForTimeout(2500);
-    for (const [part, voice] of [['("Quotes")', EMMA], ['(*Text inside asterisks*)', CARTER], ['(Other text)', EMMA]]) {
-        const row = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is('Mira ${part}')`) }).locator('select');
-        await row.waitFor({ timeout: 20000 });
-        await row.selectOption(voice);
-    }
-    await page.waitForTimeout(500);
-    await toasts();
-    const before = renders.length;
-    const t = Date.now();
-    await narrateLast();
-    const done = await waitFor(() => renders.length - before >= 3 && sent === renders.length + aborted.length, 120000);
-    const ms = Date.now() - t;
-    const fresh = renders.slice(before);
-    const shown = await toasts();
-    summary('MULTI', `renders=${JSON.stringify(fresh)}`, `toasts=${JSON.stringify(shown)}`, `all rendered in ${ms} ms`);
-    check(done && shown.length === 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
-        && r.voice === (r.text.includes('lantern') ? CARTER : EMMA)) && fresh.some(r => r.voice === CARTER),
-    `multi-voice message: ${fresh.length} parts, each 200 with audio in its voice (asterisks Carter, the rest Emma)`);
-    for (const id of ['#tts_multi_voice_enabled', '#tts_pass_asterisks']) await page.locator(id).uncheck();
-    await page.waitForTimeout(1500);
-}
-
-/** A long message narrated, `act` during its render: no audio, no toast, the request aborted, then a narration renders at once. */
-async function cancelDuring(what, act) {
-    await addMessage('Mira', LONG);
-    await openChat('Mira', EMMA);
-    await page.evaluate(() => { const el = document.getElementById('tts_audio'); if (el) { el.pause(); el.removeAttribute('src'); } });
-    await toasts();
-    const [before, abortedBefore] = [renders.length, aborted.length];
-    const started = await narrateLast();
-    await page.waitForTimeout(1500);
-    const t = Date.now();
-    await act();
-    await page.waitForTimeout(8000);
-    const audio = await page.evaluate(() => { const el = document.getElementById('tts_audio'); return el ? `${el.src.slice(0, 16)} paused=${el.paused}` : 'none'; });
-    const shown = await toasts();
-    check(started && aborted.length > abortedBefore && renders.length === before && !audio.startsWith('data:audio') && shown.length === 0,
-        `${what} during a render: aborted=${JSON.stringify(aborted.slice(abortedBefore))} finished=${renders.length - before} audio=${audio} toasts=${JSON.stringify(shown)} (${Date.now() - t} ms watched)`);
-    await speak('Seraphina', CARTER);
 }
 
 /** Opens the character's chat and, with a voice, sets it in the voice map; returns the map's select. */
@@ -397,7 +359,7 @@ async function openChat(charName, voice) {
     }, charName, { timeout: 20000 });
     // ST rebuilds the voice map on a chat change: wait for the character's own row.
     // With the server stopped ST builds no map (checkReady fails): no row to wait for.
-    const select = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is("${charName}")`) }).locator('select');
+    const select = voiceRow(charName);
     if (voice) await select.waitFor({ timeout: 20000 });
     await page.waitForTimeout(2500);
     log('VOICE OPTIONS', (await select.locator('option').allInnerTexts().catch(() => [])).join('|'));
