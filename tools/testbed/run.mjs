@@ -154,6 +154,14 @@ const statusIs = (re, ms = 20000) => page.waitForFunction(
 const closeDialogs = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('Escape'); };
 /** The voice map's select in the row labelled `label` (a character, [Default Voice], User or a multi-voice part). */
 const voiceRow = label => page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is('${label}')`) }).locator('select');
+/** ST's Narrate user messages, Multi-voice and Pass Asterisks: those in `on` checked, the rest not; ST rebuilds the map after a change. */
+async function switches(on) {
+    for (const id of ['#tts_narrate_user', '#tts_multi_voice_enabled', '#tts_pass_asterisks']) {
+        if ((await page.locator(id).isChecked()) === on.includes(id)) continue;
+        await page.locator(id).setChecked(on.includes(id));
+        await page.waitForTimeout(2500);
+    }
+}
 /** #tts_audio stopped and emptied, so a check sees only audio started after it. */
 const silence = () => page.evaluate(() => { const el = document.getElementById('tts_audio'); if (el) { el.pause(); el.removeAttribute('src'); } });
 
@@ -188,7 +196,7 @@ try {
     } else if (CASES[a.stage]) {
         const bed = {
             page, check, summary, log, toasts, waitFor, renders, aborted, sent: () => sent, closeDialogs, openTts,
-            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, VOICES, LONG,
+            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, switches, VOICES, LONG,
             cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
         };
         for (const c of cases) await c.run(bed);

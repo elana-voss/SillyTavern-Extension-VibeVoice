@@ -27,9 +27,10 @@ export const STOPS = [
         { starts: SPOKEN }],
 ].map(([name, what, act, options]) => ({ name, run: t => stopDuring(t, what, () => act(t), options) }));
 
-/** Mira's chat ending in SHORT then the long message (with an earlier swipe when asked), Mira in the second voice. */
+/** Mira's chat ending in SHORT then the long message (with an earlier swipe when asked), Mira in the second voice, ST's three switches off. */
 async function setUp(t, swipes) {
     await t.addMessage('Mira', SHORT);
+    await t.switches([]);
     await t.pushMessage(t.LONG, { swipes: swipes ? ['An answer swiped away.'] : [] });
     await t.openChat('Mira', t.VOICES[1]);
 }

@@ -35,7 +35,7 @@ const assignment = (name, label, prep, act, want) => ({
         const [a, b] = t.VOICES;
         const { chat = 'Mira', on = [], message = null, user = false, rows = () => ({}) } = prep;
         await t.openChat(chat);
-        await switches(t, on);
+        await t.switches(on);
         if (message) await t.pushMessage(message, { user });
         await setRows(t, rows(a, b));
         await hear(t, typeof label === 'function' ? label(a, b) : label, act, typeof want === 'function' ? want(a, b) : want);
@@ -44,7 +44,7 @@ const assignment = (name, label, prep, act, want) => ({
 
 /** A multi-voice case: `alone` in the first voice, the other two parts in the second. */
 const multiPart = (name, alone) => assignment(name, a => `multi-voice, ${alone} in ${a}`,
-    { on: MULTI, message: MIXED, rows: (a, b) => Object.fromEntries(PARTS.map(r => [r, r === alone ? a : b])) }, narrateLast,
+    { on: MULTI, message: MIXED, rows: (a, b) => ({ [DEFAULT]: a, Mira: b, ...Object.fromEntries(PARTS.map(r => [r, r === alone ? a : b])) }) }, narrateLast,
     (a, b) => {
         const v = r => (r === alone ? a : b);
         return [['Straight quotes', v(PARTS[0])], ['she said', v(PARTS[2])], ['She lifts', v(PARTS[1])], ['Guillemets', v(PARTS[0])]];
@@ -76,7 +76,7 @@ export const ASSIGNMENTS = [
     multiPart('multi-asterisks', PARTS[1]),
     multiPart('multi-other', PARTS[2]),
     assignment('multi-persona', (a, b) => `multi-voice, the persona's Quotes in ${b}, Other text in ${a}`,
-        { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ 'User ("Quotes")': b, 'User (Other text)': a }) },
+        { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ [DEFAULT]: a, Mira: b, 'User ("Quotes")': b, 'User (Other text)': a }) },
         narrateLast, (a, b) => [['Persona quotes', b], ['I answer', a]]),
     { name: 'group', run: t => group(t) },
 ];
@@ -104,7 +104,7 @@ async function group(t) {
         return c.groupId && c.groupId === c.groups.find(g => g.name === n)?.id && c.getCurrentChatId();
     }, GROUP, { timeout: 30000 });
     await page.waitForTimeout(1500);
-    await switches(t, []);
+    await t.switches([]);
     await t.pushMessage('Seraphina speaks in the group.', { as: 'Seraphina' });
     await t.pushMessage('Mira answers in the group.', { as: 'Mira' });
     await page.waitForTimeout(1500);
@@ -123,15 +123,6 @@ async function setRows(t, rows) {
         await select.selectOption(voice);
     }
     await t.page.waitForTimeout(500);
-}
-
-/** The switches in `on` checked, NARRATE_USER and MULTI's others unchecked; ST rebuilds the map after a change. */
-async function switches(t, on) {
-    for (const id of [NARRATE_USER, ...MULTI]) {
-        if ((await t.page.locator(id).isChecked()) === on.includes(id)) continue;
-        await t.page.locator(id).setChecked(on.includes(id));
-        await t.page.waitForTimeout(2500);
-    }
 }
 
 function narrateLast(t) { return t.narrateLast(); }
