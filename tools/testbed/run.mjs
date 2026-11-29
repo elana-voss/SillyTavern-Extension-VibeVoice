@@ -19,6 +19,8 @@
 //           then ST's Stop (TTS Playback) and a chat change during a render:
 //           the render's request aborted, nothing played, no toast, and the
 //           next narration rendered at once. Each render's time is logged.
+//   stops05 under the 0.5B: ST's seven stops during a render (stops.mjs)
+//   voicemap05 under the 0.5B: every voice map assignment (voicemap.mjs)
 // A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
@@ -26,15 +28,20 @@
 // Writes every line to --out and prints the summary lines; exits 1 when the
 // stage's check fails.
 //
-// Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05 --bed <ST folder>
+// The bed: a temporary copy of a SillyTavern install, built by copy-st.mjs.
+//
+// Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05|stops05|voicemap05 --bed <ST folder>
 //   --pw <folder whose node_modules holds playwright> --shots <folder>
 //   [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
 //   [--wav <file>] [--name <new voice name>] [--voice <built-in voice>]
+//   [--serverlog <the server's console log>: stops05 counts its 499 lines]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { sevenStops } from './stops.mjs';
+import { everyAssignment } from './voicemap.mjs';
 
 const { values: a } = parseArgs({
     options: {
@@ -42,9 +49,10 @@ const { values: a } = parseArgs({
         out: { type: 'string' }, st: { type: 'string', default: 'http://127.0.0.1:8001' },
         server: { type: 'string', default: 'http://127.0.0.1:8095' }, wav: { type: 'string' },
         name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
+        serverlog: { type: 'string' },
     },
 });
-const STAGES = ['on', 'upload', 'panel', 'off', 'voices05'];
+const STAGES = ['on', 'upload', 'panel', 'off', 'voices05', 'stops05', 'voicemap05'];
 const CARTER = 'en-Carter_man';
 const EMMA = 'en-Emma';
 const MIXED = '"You came back," she said. *She sets the lantern on the table.* "The tea is still warm."';
@@ -152,18 +160,7 @@ try {
     await closeDialogs();
     await ensureCharacters(['Seraphina', 'Mira']);
 
-    // Extensions drawer, TTS block open, VibeVoice chosen, TTS on.
-    await page.click('#extensions-settings-button .drawer-toggle');
-    const ttsHeader = page.locator('#tts_settings .inline-drawer-toggle').first();
-    await ttsHeader.waitFor();
-    if (!(await page.locator('#tts_provider').isVisible())) await ttsHeader.click();
-    await page.selectOption('#tts_provider', 'VibeVoice');
-    await page.locator('#vibevoice_tts_panel').waitFor();
-    if (!(await page.locator('#tts_enabled').isChecked())) await page.locator('#tts_enabled').check();
-    // ST's auto generation speaks a chat's first message as it opens, in the voice
-    // mapped before the run sets one: off, so each render is the narrate's own.
-    if (await page.locator('#tts_auto_generation').isChecked()) await page.locator('#tts_auto_generation').uncheck();
-    await page.waitForFunction(() => !/Checking/.test(document.getElementById('vibevoice_tts_status')?.textContent ?? 'Checking'), null, { timeout: 20000 });
+    await openTts();
     summary('ADDRESS', await page.inputValue('#vibevoice_tts_address'));
     summary('STATUS', await panelText('vibevoice_tts_status'));
     summary('ADD VOICE', await panelText('vibevoice_tts_add_note'), '| form hidden:', await page.locator('#vibevoice_tts_add_form').isHidden());
@@ -190,6 +187,13 @@ try {
         await multiVoice();
         await cancelDuring('Stop (TTS Playback)', () => page.evaluate(() => document.getElementById('ttsExtensionMenuItem').click()));
         await cancelDuring('a chat change', () => openChat('Seraphina'));
+    } else if (a.stage === 'stops05' || a.stage === 'voicemap05') {
+        const bed = {
+            page, check, summary, log, toasts, waitFor, renders, aborted, sent: () => sent, closeDialogs, openTts,
+            addMessage, openChat, speak, narrateLast, CARTER, EMMA, LONG,
+            cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
+        };
+        await (a.stage === 'stops05' ? sevenStops(bed) : everyAssignment(bed));
     }
 } catch (error) {
     failed = true;
@@ -200,6 +204,21 @@ try {
     fs.writeFileSync(out, lines.join('\n') + '\n');
     console.log(`log: ${out}`);
     process.exit(failed ? 1 : 0);
+}
+
+/** Extensions drawer and TTS block open, VibeVoice chosen, TTS on, auto generation off. */
+async function openTts() {
+    await page.click('#extensions-settings-button .drawer-toggle');
+    const ttsHeader = page.locator('#tts_settings .inline-drawer-toggle').first();
+    await ttsHeader.waitFor();
+    if (!(await page.locator('#tts_provider').isVisible())) await ttsHeader.click();
+    await page.selectOption('#tts_provider', 'VibeVoice');
+    await page.locator('#vibevoice_tts_panel').waitFor();
+    if (!(await page.locator('#tts_enabled').isChecked())) await page.locator('#tts_enabled').check();
+    // ST's auto generation speaks a chat's first message as it opens, in the voice
+    // mapped before the run sets one: off, so each render is the narrate's own.
+    if (await page.locator('#tts_auto_generation').isChecked()) await page.locator('#tts_auto_generation').uncheck();
+    await page.waitForFunction(() => !/Checking/.test(document.getElementById('vibevoice_tts_status')?.textContent ?? 'Checking'), null, { timeout: 20000 });
 }
 
 /** What the panel tells the user: not reached (off), or the model, its voices and whether Add voice is open. */
