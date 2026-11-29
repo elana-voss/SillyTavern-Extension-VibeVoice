@@ -27,13 +27,19 @@ const PARTS = ['Mira ("Quotes")', 'Mira (*Text inside asterisks*)', 'Mira (Other
 /**
  * A case: `prepare` names the chat (Mira's unless named), the switches on (the
  * rest off), the message added (`user`: the persona's) and the rows, each a
- * function of the two voices [a, b]; then `hear` with the act and what is wanted.
+ * function of the two voices [a, b]; `first` (rows in another chat set before
+ * it, the switches off), then `hear` with the act and what is wanted.
  */
 const assignment = (name, label, prep, act, want) => ({
     name,
     async run(t) {
         const [a, b] = t.VOICES;
-        const { chat = 'Mira', on = [], message = null, user = false, rows = () => ({}) } = prep;
+        const { chat = 'Mira', on = [], message = null, user = false, rows = () => ({}), first = null } = prep;
+        if (first) {
+            await t.openChat(first.chat);
+            await t.switches([]);
+            await setRows(t, first.rows(a, b));
+        }
         await t.openChat(chat);
         await t.switches(on);
         if (message) await t.pushMessage(message, { user });
@@ -42,9 +48,10 @@ const assignment = (name, label, prep, act, want) => ({
     },
 });
 
-/** A multi-voice case: `alone` in the first voice, the other two parts in the second. */
+/** A multi-voice case: `alone` in the first voice, the other two parts in the second. Under Multi-voice ST's
+ * map has no plain character row, only [Default Voice] and the part rows (tts index.js getCharacters). */
 const multiPart = (name, alone) => assignment(name, a => `multi-voice, ${alone} in ${a}`,
-    { on: MULTI, message: MIXED, rows: (a, b) => ({ [DEFAULT]: a, Mira: b, ...Object.fromEntries(PARTS.map(r => [r, r === alone ? a : b])) }) }, narrateLast,
+    { on: MULTI, message: MIXED, rows: (a, b) => ({ [DEFAULT]: a, ...Object.fromEntries(PARTS.map(r => [r, r === alone ? a : b])) }) }, narrateLast,
     (a, b) => {
         const v = r => (r === alone ? a : b);
         return [['Straight quotes', v(PARTS[0])], ['she said', v(PARTS[2])], ['She lifts', v(PARTS[1])], ['Guillemets', v(PARTS[0])]];
@@ -62,8 +69,10 @@ export const ASSIGNMENTS = [
     // ST's fault, not the extension's: onNarrateText (tts index.js:181-206) loads the unrestricted map, queues
     // the job and restores the chat's map at once (initVoiceMap(false)); the queued part is read on the next
     // 1 s worker tick (processTtsQueue :636), when a provider that answers within the second has had the map
-    // restored: ST's own toast, no render.
-    assignment('speak-absent', '/speak voice=Seraphina from Mira\'s chat (not in it; ST\'s fault: its toast)', {},
+    // restored: ST's own toast, no render. Seraphina's own row is set first (in her chat: Mira's map has no
+    // row for her), so the outcome rests neither on an earlier case nor on [Default Voice].
+    assignment('speak-absent', '/speak voice=Seraphina from Mira\'s chat (not in it; ST\'s fault: its toast)',
+        { first: { chat: 'Seraphina', rows: a => ({ Seraphina: a }) } },
         speakAs('Seraphina', 'Seraphina is not in this chat.'), /Seraphina not in voicemap/),
     assignment('speak-unknown', '/speak voice=a name in no map', {}, speakAs('Nobody Here', 'No one has this name.'), /Specified voice for Nobody Here was not found/),
     assignment('persona', 'the user persona (Narrate user messages on)',
@@ -76,7 +85,7 @@ export const ASSIGNMENTS = [
     multiPart('multi-asterisks', PARTS[1]),
     multiPart('multi-other', PARTS[2]),
     assignment('multi-persona', (a, b) => `multi-voice, the persona's Quotes in ${b}, Other text in ${a}`,
-        { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ [DEFAULT]: a, Mira: b, 'User ("Quotes")': b, 'User (Other text)': a }) },
+        { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ [DEFAULT]: a, 'User ("Quotes")': b, 'User (Other text)': a }) },
         narrateLast, (a, b) => [['Persona quotes', b], ['I answer', a]]),
     { name: 'group', run: t => group(t) },
 ];

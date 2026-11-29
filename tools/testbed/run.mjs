@@ -58,7 +58,7 @@ const LONG = 'The road to the old mill runs along the river for three miles, pas
     + 'In the autumn the farmers bring their apples down that road in carts, and the children follow them, '
     + 'hoping for the ones that fall. By the time the carts reach the mill the sun is low, the water is dark, '
     + 'and the miller has lit the lamps in every window so the drivers can find the yard.';
-const cases = (CASES[a.stage] ?? []).filter(c => !a.case || c.name === a.case);
+const cases = (Object.hasOwn(CASES, a.stage) ? CASES[a.stage] : []).filter(c => !a.case || c.name === a.case);
 if (!STAGES.includes(a.stage) || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)
     || VOICES.length !== 2 || VOICES.some(v => !v) || (a.case && cases.length === 0)) {
     console.error(USAGE);
