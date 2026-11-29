@@ -1,7 +1,7 @@
 // The TTS provider SillyTavern's TTS extension calls (the interface of its
 // tts/index.js: settingsHtml, loadSettings, checkReady, onRefreshClick,
 // fetchTtsVoiceObjects, getVoice, previewTtsVoice, generateTts, dispose),
-// and stopRender, which index.js calls at ST's Stop and a chat change,
+// and stopRender, which src/stop.mjs calls at each of ST's stops,
 // and what the panel shows in each state. ST's functions and the panel come
 // in as `deps`, so the tests run it in Node with fakes of both. The server's
 // limits are those of the last status check (null while not connected).
@@ -48,7 +48,7 @@ export function createProviderClass(deps) {
     const renders = new Set();
 
     return class VibeVoiceTtsProvider {
-        /** Cancels the renders in flight (ST's Stop, a chat change); the server stops at the closed connection. */
+        /** Cancels the renders in flight (each of ST's stops, src/stop.mjs); the server stops at the closed connection. */
         static stopRender() {
             for (const controller of renders) controller.abort();
         }
