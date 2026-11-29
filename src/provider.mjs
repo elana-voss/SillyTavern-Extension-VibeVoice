@@ -5,10 +5,13 @@
 // in as `deps`, so the tests run it in Node with fakes of both. The server's
 // limits are those of the last status check (null while not connected).
 import {
-    checkVoiceName, getStatus, getVoices, megabytes, normalizeAddress, render, ServerError, uploadVoice,
+    checkVoiceName, DEFAULT_ADDRESS, getStatus, getVoices, megabytes, normalizeAddress, render, uploadVoice, voiceNotOnServer,
 } from './client.mjs';
 
-export const DEFAULT_ADDRESS = 'http://127.0.0.1:8095';
+export { DEFAULT_ADDRESS };
+
+/** What the panel and an upload say while no server is connected. */
+export const CONNECT_FIRST = 'Connect to the server to add a voice.';
 
 /**
  * @typedef {object} Panel what src/panel.mjs draws
@@ -45,14 +48,17 @@ export function createProviderClass(deps) {
         panel = null;
         /** @type {import('./client.mjs').Limits|null} the server's, from the last status check */
         limits = null;
-        /** Counts status checks, so an older check's answer never replaces a newer one's. */
-        checkSeq = 0;
         uploading = false;
 
         defaultSettings = { voiceMap: {}, address: DEFAULT_ADDRESS };
 
         get settingsHtml() {
             return deps.html;
+        }
+
+        /** The saved address as the calls use it; throws the user's error when it is not one. */
+        get address() {
+            return normalizeAddress(this.settings.address);
         }
 
         /** Takes the saved settings (unknown keys dropped), binds the panel and checks the server. */
@@ -77,7 +83,7 @@ export function createProviderClass(deps) {
             this.panel = null;
         }
 
-        /** The newest check, which an overtaken one answers with. */
+        /** The newest check: an older check's answer never replaces its, and settles as it does. */
         latestCheck = null;
 
         /**
@@ -86,17 +92,19 @@ export function createProviderClass(deps) {
          * (the address changed meanwhile) settles as the newer one does.
          */
         checkReady() {
-            const check = this.runCheck(++this.checkSeq);
+            let check = null;
+            // null while runCheck runs on before its first wait, when nothing can overtake it.
+            check = this.runCheck(() => check !== null && check !== this.latestCheck);
             this.latestCheck = check;
             return check;
         }
 
-        async runCheck(seq) {
+        async runCheck(overtaken) {
             this.panel?.showStatus('checking', 'Checking the server...');
             try {
-                const address = normalizeAddress(this.settings.address);
+                const address = this.address;
                 const [status, voices] = await Promise.all([getStatus(address), getVoices(address)]);
-                if (seq !== this.checkSeq) return this.latestCheck;
+                if (overtaken()) return this.latestCheck;
                 this.voices = voices;
                 this.limits = status.limits;
                 this.panel?.showLimits(status.limits);
@@ -104,7 +112,7 @@ export function createProviderClass(deps) {
                 this.panel?.showStatus('ok', `Connected: model ${status.model}, ${count}`);
                 this.panel?.showAddVoice(status.uploads ? 'open' : 'needs-large');
             } catch (error) {
-                if (seq !== this.checkSeq) return this.latestCheck;
+                if (overtaken()) return this.latestCheck;
                 this.voices = [];
                 this.limits = null;
                 this.panel?.showStatus('error', `Not connected. ${error}`);
@@ -118,7 +126,7 @@ export function createProviderClass(deps) {
         }
 
         async fetchTtsVoiceObjects() {
-            this.voices = await getVoices(normalizeAddress(this.settings.address));
+            this.voices = await getVoices(this.address);
             return this.voices.map(v => ({ name: v.name, voice_id: v.voice_id, lang: 'en-US' }));
         }
 
@@ -130,19 +138,19 @@ export function createProviderClass(deps) {
                 match = this.voices.find(v => v.name === name);
             }
             if (!match) {
-                throw new ServerError(`The voice "${name}" is not on the VibeVoice server. Choose another voice for this character in the TTS settings.`);
+                throw voiceNotOnServer(name);
             }
             return match;
         }
 
         async generateTts(text, voiceId) {
-            return render(normalizeAddress(this.settings.address), text, voiceId, this.limits);
+            return render(this.address, text, voiceId, this.limits);
         }
 
         /** ST does not catch a preview's failure, so it is shown here. */
         async previewTtsVoice(voiceId) {
             try {
-                const response = await render(normalizeAddress(this.settings.address), deps.previewText('en-US'), voiceId, this.limits);
+                const response = await render(this.address, deps.previewText('en-US'), voiceId, this.limits);
                 await deps.play(await response.blob());
             } catch (error) {
                 deps.notify(error);
@@ -164,7 +172,7 @@ export function createProviderClass(deps) {
             if (this.uploading) return;
             const name = String(rawName ?? '').trim();
             const limits = this.limits;
-            const refusal = !limits ? 'Connect to the server to add a voice.'
+            const refusal = !limits ? CONNECT_FIRST
                 : !file ? 'Choose a WAV file.'
                     : !/\.wav$/i.test(file.name) ? `"${file.name}" is not a WAV file (.wav).`
                         : file.size > limits.requestBytes ? `The file is larger than the server takes (${megabytes(limits.requestBytes)}).`
@@ -176,7 +184,7 @@ export function createProviderClass(deps) {
             this.uploading = true;
             this.panel?.showUpload('busy', `Adding "${name}"...`);
             try {
-                const added = await uploadVoice(normalizeAddress(this.settings.address), file, name, file.name, limits);
+                const added = await uploadVoice(this.address, file, name, file.name, limits);
                 this.panel?.clearUploadInputs();
                 this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list above.`);
             } catch (error) {

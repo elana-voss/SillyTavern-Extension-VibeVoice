@@ -2,6 +2,7 @@
 // Add voice (a WAV file, a name, Upload). It only draws what the provider
 // (src/provider.mjs) tells it, the server's limits from its status included,
 // and passes the user's input back.
+import { CONNECT_FIRST } from './provider.mjs';
 
 /** How long typing in the address field pauses before the address is used. */
 const ADDRESS_PAUSE_MS = 800;
@@ -29,7 +30,7 @@ export const PANEL_HTML = `
 </div>`;
 
 const ADD_NOTES = {
-    disconnected: 'Connect to the server to add a voice.',
+    disconnected: CONNECT_FIRST,
     'needs-large': 'Adding a voice needs the 1.5B model; this server runs the 0.5B, which has only its two built-in voices. Set model=1.5B in the server\'s settings.txt and start it again.',
     open: 'The new voice can then be given to characters in the voice list above.',
 };

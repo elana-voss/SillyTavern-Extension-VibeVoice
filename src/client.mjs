@@ -26,6 +26,9 @@ export function megabytes(bytes) {
     return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
+/** The address the extension starts with, and the example its messages give. */
+export const DEFAULT_ADDRESS = 'http://127.0.0.1:8095';
+
 /** How long /status and /voices may take before the user is told. */
 export const CHECK_TIMEOUT_MS = 10000;
 
@@ -36,7 +39,7 @@ export const CHECK_TIMEOUT_MS = 10000;
  */
 export function normalizeAddress(text) {
     const trimmed = String(text ?? '').trim().replace(/\/+$/, '');
-    if (!trimmed) throw new ServerError('Enter the server address, for example http://127.0.0.1:8095.');
+    if (!trimmed) throw new ServerError(`Enter the server address, for example ${DEFAULT_ADDRESS}.`);
     let url;
     try {
         url = new URL(trimmed);
@@ -44,9 +47,14 @@ export function normalizeAddress(text) {
         url = null;
     }
     if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:') || !url.host) {
-        throw new ServerError(`The server address "${trimmed}" is not a web address: it starts with http:// (for example http://127.0.0.1:8095).`);
+        throw new ServerError(`The server address "${trimmed}" is not a web address: it starts with http:// (for example ${DEFAULT_ADDRESS}).`);
     }
     return trimmed;
+}
+
+/** The error for a voice the server does not have (removed, or a typo in a character's entry). */
+export function voiceNotOnServer(name) {
+    return new ServerError(`The voice "${name}" is not on the VibeVoice server. Choose another voice for this character in the TTS settings.`);
 }
 
 /**
@@ -121,7 +129,7 @@ export async function render(address, text, voiceId, limits) {
     if (!response.ok) {
         const message = await errorText(response);
         if (response.status === 404 && message?.startsWith('no voice named')) {
-            throw new ServerError(`The voice "${voiceId}" is not on the VibeVoice server. Choose another voice for this character in the TTS settings.`);
+            throw voiceNotOnServer(voiceId);
         }
         if (response.status === 503) {
             const holds = limits ? ` It speaks one line at a time and holds up to ${limits.waitingRenders} more.` : '';

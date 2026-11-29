@@ -1,10 +1,5 @@
 /* The VibeVoice panel in ST's TTS settings (src/panel.mjs). */
-.vibevoice-tts {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
+.vibevoice-tts,
 .vibevoice-tts-add {
     display: flex;
     flex-direction: column;
