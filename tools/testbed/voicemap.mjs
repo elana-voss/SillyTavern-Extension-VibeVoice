@@ -92,9 +92,16 @@ async function group(t) {
     await page.waitForTimeout(2000);
     await t.closeDialogs();
     await t.openTts();
-    await page.evaluate(async n => {
+    // ST's /go opens the group as a click in its list does (openGroupById);
+    // the context's openGroupChat needs a chat id and leaves the group unselected.
+    await page.evaluate(n => SillyTavern.getContext().executeSlashCommandsWithOptions(`/go ${n}`), GROUP);
+    await page.waitForFunction(n => {
         const c = SillyTavern.getContext();
-        await c.openGroupChat(c.groups.find(g => g.name === n).id);
+        return c.groupId && c.groupId === c.groups.find(g => g.name === n)?.id && c.getCurrentChatId();
+    }, GROUP, { timeout: 30000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate(async () => {
+        const c = SillyTavern.getContext();
         for (const [who, mes] of [['Seraphina', 'Seraphina speaks in the group.'], ['Mira', 'Mira answers in the group.']]) {
             const ch = c.characters.find(x => x.name === who);
             const m = { name: who, original_avatar: ch.avatar, is_user: false, is_system: false, send_date: Date.now(), mes, extra: {} };
@@ -102,7 +109,7 @@ async function group(t) {
             c.addOneMessage(m);
         }
         await c.saveChat();
-    }, GROUP);
+    });
     await page.waitForTimeout(2500);
     await setRows(t, { Seraphina: t.EMMA, Mira: t.CARTER });
     const narrate = at => () => page.evaluate(i => [...document.querySelectorAll('#chat .mes')].at(i).querySelector('.mes_narrate').click(), at);
