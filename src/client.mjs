@@ -29,6 +29,9 @@ export function megabytes(bytes) {
 /** The address the extension starts with, and the example its messages give. */
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8095';
 
+/** What the panel and an upload say while no server is connected. */
+export const CONNECT_FIRST = 'Connect to the server to add a voice.';
+
 /** How long /status and /voices may take before the user is told. */
 export const CHECK_TIMEOUT_MS = 10000;
 

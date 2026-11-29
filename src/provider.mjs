@@ -1,18 +1,13 @@
 // The TTS provider SillyTavern's TTS extension calls (the interface of its
 // tts/index.js: settingsHtml, loadSettings, checkReady, onRefreshClick,
 // fetchTtsVoiceObjects, getVoice, previewTtsVoice, generateTts, dispose),
-// and stopRender, which src/stop.mjs calls at each of ST's stops,
+// and the static stopRender, which index.js calls at each of ST's stops (src/stop.mjs),
 // and what the panel shows in each state. ST's functions and the panel come
 // in as `deps`, so the tests run it in Node with fakes of both. The server's
 // limits are those of the last status check (null while not connected).
 import {
-    checkVoiceName, DEFAULT_ADDRESS, getStatus, getVoices, megabytes, normalizeAddress, render, uploadVoice, voiceNotOnServer,
+    checkVoiceName, CONNECT_FIRST, DEFAULT_ADDRESS, getStatus, getVoices, megabytes, normalizeAddress, render, uploadVoice, voiceNotOnServer,
 } from './client.mjs';
-
-export { DEFAULT_ADDRESS };
-
-/** What the panel and an upload say while no server is connected. */
-export const CONNECT_FIRST = 'Connect to the server to add a voice.';
 
 /** What a cancelled render answers ST: an iterable of no audio. */
 const NO_AUDIO = { async *[Symbol.asyncIterator]() {} };
@@ -172,10 +167,6 @@ export function createProviderClass(deps) {
             } finally {
                 renders.delete(controller);
             }
-        }
-
-        stopRender() {
-            VibeVoiceTtsProvider.stopRender();
         }
 
         /** ST does not catch a preview's failure, so it is shown here. */

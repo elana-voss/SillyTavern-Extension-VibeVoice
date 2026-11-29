@@ -54,3 +54,7 @@ test('an import by absolute path, URL or bare name counts as outside', () => {
 test('only index.js and src/panel.mjs use the document', () => {
     assert.deepEqual(breaches(['index.js', 'src/panel.mjs'], (_, text) => /\bdocument\b/.test(text)), []);
 });
+
+test('the panel imports no provider: the view takes its texts from src/client.mjs', () => {
+    assert.deepEqual(breaches([], (f, text) => f === 'src/panel.mjs' && /\bfrom\s+['"]\.\/provider\.mjs['"]/.test(text)), []);
+});

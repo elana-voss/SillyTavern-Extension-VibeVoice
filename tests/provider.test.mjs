@@ -3,7 +3,8 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startFake, silentWav } from './fake-server.mjs';
-import { createProviderClass, DEFAULT_ADDRESS } from '../src/provider.mjs';
+import { createProviderClass } from '../src/provider.mjs';
+import { DEFAULT_ADDRESS } from '../src/client.mjs';
 
 let fake;
 before(async () => { fake = await startFake(); });
@@ -30,7 +31,7 @@ function make() {
         play: async blob => { seen.played.push(blob); },
         notify: e => seen.notified.push(String(e)),
     });
-    return { provider: new Provider(), seen };
+    return { Provider, provider: new Provider(), seen };
 }
 
 beforeEach(() => {
@@ -96,12 +97,12 @@ async function until(check) {
 }
 
 test('Stop or a chat change cancels the render in flight: nothing queued, no toast, the connection closed', async () => {
-    const { provider, seen } = make();
+    const { Provider, provider, seen } = make();
     await provider.loadSettings({ address: fake.address });
     Object.assign(fake.state, { mode: 'hold', holding: false, renderClosed: false });
     const pending = provider.generateTts('Hi.', 'VCTK-p225-woman');
     await until(() => fake.state.holding);
-    provider.stopRender();
+    Provider.stopRender();
     const chunks = [];
     for await (const chunk of await pending) chunks.push(chunk);
     assert.deepEqual(chunks, []);
@@ -110,9 +111,9 @@ test('Stop or a chat change cancels the render in flight: nothing queued, no toa
 });
 
 test('after a Stop, a render that fails still throws its reason', async () => {
-    const { provider } = make();
+    const { Provider, provider } = make();
     await provider.loadSettings({ address: fake.address });
-    provider.stopRender();
+    Provider.stopRender();
     fake.state.mode = 'drop';
     await assert.rejects(provider.generateTts('Hi.', 'VCTK-p225-woman'), /Could not reach the VibeVoice server/);
 });

@@ -3,7 +3,7 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPanel } from '../src/panel.mjs';
-import { CONNECT_FIRST } from '../src/provider.mjs';
+import { CONNECT_FIRST } from '../src/client.mjs';
 
 /** An element with what the panel uses of one: listeners, text, value, flags. */
 class FakeElement {

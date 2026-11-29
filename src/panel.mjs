@@ -1,8 +1,8 @@
 // The VibeVoice panel inside ST's TTS settings: Server address, Status and
 // Add voice (a WAV file, a name, Upload). It only draws what the provider
 // (src/provider.mjs) tells it, the server's limits from its status included,
-// and passes the user's input back.
-import { CONNECT_FIRST } from './provider.mjs';
+// and passes the user's input back; its fixed texts come from src/client.mjs.
+import { CONNECT_FIRST } from './client.mjs';
 
 /** How long typing in the address field pauses before the address is used. */
 const ADDRESS_PAUSE_MS = 800;
