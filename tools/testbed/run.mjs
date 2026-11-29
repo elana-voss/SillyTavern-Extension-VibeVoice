@@ -12,6 +12,13 @@
 //   off     with the server stopped: the panel's status, and narrating the
 //           second character's message (ST's own toast: no voice map without
 //           a ready provider)
+//   voices05 under the 0.5B: the first character narrated in Carter, the
+//           second in Emma; one message under ST's multi-voice (quotes and
+//           other text in Emma, *asterisks* in Carter; ST's Pass Asterisks
+//           switched on for it and back off), each part rendered;
+//           then ST's Stop (TTS Playback) and a chat change during a render:
+//           the render's request aborted, nothing played, no toast, and the
+//           next narration rendered at once. Each render's time is logged.
 // A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
@@ -19,7 +26,7 @@
 // Writes every line to --out and prints the summary lines; exits 1 when the
 // stage's check fails.
 //
-// Usage: node tools/testbed/run.mjs --stage on|upload|panel|off --bed <ST folder>
+// Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05 --bed <ST folder>
 //   --pw <folder whose node_modules holds playwright> --shots <folder>
 //   [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
 //   [--wav <file>] [--name <new voice name>] [--voice <built-in voice>]
@@ -37,9 +44,16 @@ const { values: a } = parseArgs({
         name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
     },
 });
-const STAGES = ['on', 'upload', 'panel', 'off'];
+const STAGES = ['on', 'upload', 'panel', 'off', 'voices05'];
+const CARTER = 'en-Carter_man';
+const EMMA = 'en-Emma';
+const MIXED = '"You came back," she said. *She sets the lantern on the table.* "The tea is still warm."';
+const LONG = 'The road to the old mill runs along the river for three miles, past the orchards and the stone bridge. '
+    + 'In the autumn the farmers bring their apples down that road in carts, and the children follow them, '
+    + 'hoping for the ones that fall. By the time the carts reach the mill the sun is low, the water is dark, '
+    + 'and the miller has lit the lamps in every window so the drivers can find the yard.';
 if (!STAGES.includes(a.stage) || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)) {
-    console.error('Usage: node tools/testbed/run.mjs --stage on|upload|panel|off --bed <ST folder> --pw <playwright folder> --shots <folder> [--wav <file> for on/upload] [--name ...] [--out ...]');
+    console.error('Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|voices05 --bed <ST folder> --pw <playwright folder> --shots <folder> [--wav <file> for on/upload] [--name ...] [--out ...]');
     process.exit(2);
 }
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -95,7 +109,16 @@ page.on('console', m => { if (m.type() === 'error') log('CONSOLE', m.text().slic
 const renders = [];
 // Sizes from the finished request: the page has read the body by then, so
 // response.body() is not available to the run.
-page.on('request', q => { if (q.method() === 'POST' && q.url().endsWith('/render')) log('RENDER SENT', (q.postData() ?? '').slice(0, 60)); });
+let sent = 0;
+const aborted = [];
+page.on('request', q => {
+    if (q.method() === 'POST' && q.url().endsWith('/render')) { sent++; log('RENDER SENT', (q.postData() ?? '').slice(0, 60)); }
+});
+page.on('requestfailed', q => {
+    if (q.method() !== 'POST' || !q.url().endsWith('/render')) return;
+    aborted.push(q.failure()?.errorText ?? '');
+    log('RENDER FAILED', q.failure()?.errorText);
+});
 page.on('requestfinished', async q => {
     if (new URL(q.url()).host !== serverHost) return;
     const r = await q.response();
@@ -106,7 +129,7 @@ page.on('requestfinished', async q => {
     let size = '';
     if (route === 'POST /render') {
         size = String((await q.sizes()).responseBodySize);
-        renders.push({ status: r.status(), type, size: Number(size) });
+        renders.push({ status: r.status(), type, size: Number(size), ms: Math.round(q.timing().responseEnd) });
         const sent = JSON.parse(q.postData() ?? '{}');
         renders[renders.length - 1].voice = sent.voice;
         renders[renders.length - 1].text = String(sent.text).slice(0, 40);
@@ -148,7 +171,7 @@ try {
 
     if (a.stage === 'on' || a.stage === 'upload') await uploadThroughPanel();
     if (a.stage === 'on') await useControls();
-    if (a.stage !== 'on' && a.stage !== 'off') {
+    if (a.stage === 'upload' || a.stage === 'panel') {
         await page.locator('#tts_settings').screenshot({ path: path.join(a.shots, `panel-${a.stage}.png`) });
     }
     if (a.stage === 'on') {
@@ -161,6 +184,12 @@ try {
     } else if (a.stage === 'off') {
         await speak('Mira', null);
         summary('STATUS', await panelText('vibevoice_tts_status'));
+    } else if (a.stage === 'voices05') {
+        await speak('Seraphina', CARTER);
+        await speak('Mira', EMMA);
+        await multiVoice();
+        await cancelDuring('Stop (TTS Playback)', () => page.evaluate(() => document.getElementById('ttsExtensionMenuItem').click()));
+        await cancelDuring('a chat change', () => openChat('Seraphina'));
     }
 } catch (error) {
     failed = true;
@@ -266,8 +295,75 @@ async function uploadThroughPanel() {
     summary('STATUS', await panelText('vibevoice_tts_status'));
 }
 
-/** Opens the character's chat, sets its voice (null: leaves it), narrates its last message. */
-async function speak(charName, voice) {
+/** Opens the character's chat and adds a message of the character's with the text. */
+async function addMessage(charName, text) {
+    await openChat(charName);
+    await page.evaluate(async t => {
+        const c = SillyTavern.getContext();
+        const mes = { name: c.name2, is_user: false, is_system: false, send_date: Date.now(), mes: t, extra: {} };
+        c.chat.push(mes);
+        c.addOneMessage(mes);
+        await c.saveChat();
+    }, text);
+    await page.waitForTimeout(1000);
+}
+
+/** The last message narrated and its own request started. */
+async function narrateLast() {
+    const before = sent;
+    await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
+    return waitFor(() => sent > before, 20000);
+}
+
+/** Mira's message under ST's multi-voice: quotes and other text in Emma, *asterisks* in Carter. */
+async function multiVoice() {
+    await addMessage('Mira', MIXED);
+    // ST drops the asterisks' marks before the split unless Pass Asterisks is on.
+    for (const id of ['#tts_multi_voice_enabled', '#tts_pass_asterisks']) if (!(await page.locator(id).isChecked())) await page.locator(id).check();
+    await page.waitForTimeout(2500);
+    for (const [part, voice] of [['("Quotes")', EMMA], ['(*Text inside asterisks*)', CARTER], ['(Other text)', EMMA]]) {
+        const row = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is('Mira ${part}')`) }).locator('select');
+        await row.waitFor({ timeout: 20000 });
+        await row.selectOption(voice);
+    }
+    await page.waitForTimeout(500);
+    await toasts();
+    const before = renders.length;
+    const t = Date.now();
+    await narrateLast();
+    const done = await waitFor(() => renders.length - before >= 3 && sent === renders.length + aborted.length, 120000);
+    const ms = Date.now() - t;
+    const fresh = renders.slice(before);
+    const shown = await toasts();
+    summary('MULTI', `renders=${JSON.stringify(fresh)}`, `toasts=${JSON.stringify(shown)}`, `all rendered in ${ms} ms`);
+    check(done && shown.length === 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
+        && r.voice === (r.text.includes('lantern') ? CARTER : EMMA)) && fresh.some(r => r.voice === CARTER),
+    `multi-voice message: ${fresh.length} parts, each 200 with audio in its voice (asterisks Carter, the rest Emma)`);
+    for (const id of ['#tts_multi_voice_enabled', '#tts_pass_asterisks']) await page.locator(id).uncheck();
+    await page.waitForTimeout(1500);
+}
+
+/** A long message narrated, `act` during its render: no audio, no toast, the request aborted, then a narration renders at once. */
+async function cancelDuring(what, act) {
+    await addMessage('Mira', LONG);
+    await openChat('Mira', EMMA);
+    await page.evaluate(() => { const el = document.getElementById('tts_audio'); if (el) { el.pause(); el.removeAttribute('src'); } });
+    await toasts();
+    const [before, abortedBefore] = [renders.length, aborted.length];
+    const started = await narrateLast();
+    await page.waitForTimeout(1500);
+    const t = Date.now();
+    await act();
+    await page.waitForTimeout(8000);
+    const audio = await page.evaluate(() => { const el = document.getElementById('tts_audio'); return el ? `${el.src.slice(0, 16)} paused=${el.paused}` : 'none'; });
+    const shown = await toasts();
+    check(started && aborted.length > abortedBefore && renders.length === before && !audio.startsWith('data:audio') && shown.length === 0,
+        `${what} during a render: aborted=${JSON.stringify(aborted.slice(abortedBefore))} finished=${renders.length - before} audio=${audio} toasts=${JSON.stringify(shown)} (${Date.now() - t} ms watched)`);
+    await speak('Seraphina', CARTER);
+}
+
+/** Opens the character's chat and, with a voice, sets it in the voice map; returns the map's select. */
+async function openChat(charName, voice) {
     await page.evaluate(async n => {
         const c = SillyTavern.getContext();
         await c.selectCharacterById(c.characters.findIndex(x => x.name === n));
@@ -282,11 +378,17 @@ async function speak(charName, voice) {
     const select = page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is("${charName}")`) }).locator('select');
     if (voice) await select.waitFor({ timeout: 20000 });
     await page.waitForTimeout(2500);
-    const said = await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_text').textContent.trim());
     log('VOICE OPTIONS', (await select.locator('option').allInnerTexts().catch(() => [])).join('|'));
     if (voice) await select.selectOption(voice);
     log('SELECTED', charName, voice);
     await page.waitForTimeout(500);
+    return select;
+}
+
+/** Opens the character's chat, sets its voice (null: leaves it), narrates its last message. */
+async function speak(charName, voice) {
+    await openChat(charName, voice);
+    const said = await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_text').textContent.trim());
     const before = renders.length;
     log('NARRATE', charName);
     // The narrate button shows on hover, which the open drawer covers.
