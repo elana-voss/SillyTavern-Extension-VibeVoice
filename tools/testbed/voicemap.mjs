@@ -8,7 +8,8 @@
 // asterisks*" (Pass Asterisks on) and "Other text" row, a character's and the
 // persona's, each row once alone in its voice; "disabled" on a character and
 // on [Default Voice] (ST's info toast, no render); /speak with a character
-// not in the chat (ST's unrestricted map) and with a name in no map (ST's
+// not in the chat (ST's toast "not in voicemap": ST restores the chat's map
+// before its queue reads it, an ST fault) and with a name in no map (ST's
 // toast). `t` is run.mjs's bed: its page, records and helpers.
 
 const DEFAULT = '[Default Voice]';
@@ -31,16 +32,20 @@ export async function everyAssignment(t) {
     await t.openChat('Seraphina', C);
     await hear(t, 'Seraphina in her own voice', narrateLast, [['', C]]);
     await t.openChat('Mira');
-    await hear(t, '/speak voice=Seraphina from Mira\'s chat (not in it)', speakAs('Seraphina', 'Seraphina is not in this chat.'), [['Seraphina is', C]]);
+    // ST's fault, not the extension's: onNarrateText (tts index.js:181-206) loads the unrestricted map, queues
+    // the job and restores the chat's map at once (initVoiceMap(false)); the queued part is read on the next
+    // 1 s worker tick (processTtsQueue :636), when a provider that answers within the second has had the map
+    // restored: ST's own toast, no render.
+    await hear(t, '/speak voice=Seraphina from Mira\'s chat (not in it; ST\'s fault: its toast)', speakAs('Seraphina', 'Seraphina is not in this chat.'), /Seraphina not in voicemap/);
     await hear(t, '/speak voice=a name in no map', speakAs('Nobody Here', 'No one has this name.'), /Specified voice for Nobody Here was not found/);
 
     await setRows(t, { User: C, Mira: E });
     await toggle(t, '#tts_narrate_user', true);
-    await addUserMessage(t, 'The persona speaks this line in Carter.');
+    await pushMessage(t, 'The persona speaks this line in Carter.', true);
     await hear(t, 'the user persona (Narrate user messages on)', narrateLast, [['The persona', C]]);
 
     await setRows(t, { Mira: DISABLED });
-    await t.addMessage('Mira', LINE);
+    await pushMessage(t, LINE, false);
     await hear(t, 'Mira disabled', narrateLast, /TTS voice for Mira is disabled/);
     await setRows(t, { [DEFAULT]: DISABLED, Mira: DEFAULT });
     await hear(t, '[Default Voice] disabled, Mira on it', narrateLast, /TTS voice for Mira is disabled/);
@@ -56,7 +61,7 @@ async function multiVoice(t) {
     const { CARTER: C, EMMA: E } = t;
     await toggle(t, '#tts_multi_voice_enabled', true);
     await toggle(t, '#tts_pass_asterisks', true);
-    await t.addMessage('Mira', MIXED);
+    await pushMessage(t, MIXED, false);
     const rows = ['Mira ("Quotes")', 'Mira (*Text inside asterisks*)', 'Mira (Other text)'];
     for (const alone of rows) {
         await setRows(t, Object.fromEntries(rows.map(r => [r, r === alone ? C : E])));
@@ -66,7 +71,7 @@ async function multiVoice(t) {
         ]);
     }
     await setRows(t, { 'User ("Quotes")': E, 'User (Other text)': C });
-    await addUserMessage(t, USER_LINE);
+    await pushMessage(t, USER_LINE, true);
     await hear(t, 'multi-voice, the persona\'s Quotes in Emma, Other text in Carter', narrateLast, [['Persona quotes', E], ['I answer', C]]);
     await toggle(t, '#tts_pass_asterisks', false);
     await toggle(t, '#tts_multi_voice_enabled', false);
@@ -120,14 +125,15 @@ async function toggle(t, id, on) {
     await t.page.waitForTimeout(2500);
 }
 
-async function addUserMessage(t, text) {
-    await t.page.evaluate(async x => {
+/** Adds a message to the open chat: the persona's, else the character's (run.mjs's addMessage waits for the character's last message, which a persona's message hides). */
+async function pushMessage(t, text, user) {
+    await t.page.evaluate(async ([x, u]) => {
         const c = SillyTavern.getContext();
-        const m = { name: c.name1, is_user: true, is_system: false, send_date: Date.now(), mes: x, extra: {} };
+        const m = { name: u ? c.name1 : c.name2, is_user: u, is_system: false, send_date: Date.now(), mes: x, extra: {} };
         c.chat.push(m);
         c.addOneMessage(m);
         await c.saveChat();
-    }, text);
+    }, [text, user]);
     await t.page.waitForTimeout(1000);
 }
 

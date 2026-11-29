@@ -387,10 +387,13 @@ async function openChat(charName, voice) {
         const c = SillyTavern.getContext();
         await c.selectCharacterById(c.characters.findIndex(x => x.name === n));
     }, charName);
-    // name2 changes before ST redraws #chat: wait for the character's own last message.
+    // name2 changes before ST redraws #chat: wait for the chat drawn, its last message the character's or
+    // the persona's (a persona's message may end it).
     await page.waitForFunction(n => {
-        const last = [...document.querySelectorAll('#chat .mes')].pop();
-        return SillyTavern.getContext().name2 === n && last?.querySelector('.name_text')?.textContent.trim() === n;
+        const c = SillyTavern.getContext();
+        const shown = [...document.querySelectorAll('#chat .mes')];
+        const name = shown.at(-1)?.querySelector('.name_text')?.textContent.trim();
+        return c.name2 === n && shown.length === c.chat.length && name === c.chat.at(-1)?.name;
     }, charName, { timeout: 20000 });
     // ST rebuilds the voice map on a chat change: wait for the character's own row.
     // With the server stopped ST builds no map (checkReady fails): no row to wait for.
