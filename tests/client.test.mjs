@@ -56,6 +56,15 @@ test('the connection breaks: the same words, as fetch cannot tell the two apart'
     assert.match(await failure(render(fake.address, 'Hi.', 'x')), /Could not reach the VibeVoice server/);
 });
 
+test('a render aborted by its signal rejects with the AbortError, not the server words', async () => {
+    Object.assign(fake.state, { mode: 'hold', holding: false });
+    const controller = new AbortController();
+    const pending = render(fake.address, 'Hi.', 'VCTK-p225-woman', limits, controller.signal);
+    for (let i = 0; i < 200 && !fake.state.holding; i++) await new Promise(r => setTimeout(r, 10));
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+});
+
 test('no answer in time: told it may still be loading its model', async () => {
     fake.state.mode = 'hang';
     const message = await failure(getStatus(fake.address, 200));

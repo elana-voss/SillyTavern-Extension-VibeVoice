@@ -89,6 +89,34 @@ test('generateTts answers the audio Response ST queues', async () => {
     assert.equal((await response.blob()).type, 'audio/wav');
 });
 
+/** Waits until `check` holds, 2 s at most. */
+async function until(check) {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(check(), 'the fake never got there');
+}
+
+test('Stop or a chat change cancels the render in flight: nothing queued, no toast, the connection closed', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    Object.assign(fake.state, { mode: 'hold', holding: false, renderClosed: false });
+    const pending = provider.generateTts('Hi.', 'VCTK-p225-woman');
+    await until(() => fake.state.holding);
+    provider.stopRender();
+    const chunks = [];
+    for await (const chunk of await pending) chunks.push(chunk);
+    assert.deepEqual(chunks, []);
+    assert.deepEqual(seen.notified, []);
+    await until(() => fake.state.renderClosed);
+});
+
+test('after a Stop, a render that fails still throws its reason', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ address: fake.address });
+    provider.stopRender();
+    fake.state.mode = 'drop';
+    await assert.rejects(provider.generateTts('Hi.', 'VCTK-p225-woman'), /Could not reach the VibeVoice server/);
+});
+
 test('a preview plays, and its failure is shown as a toast, not thrown', async () => {
     const { provider, seen } = make();
     await provider.loadSettings({ address: fake.address });

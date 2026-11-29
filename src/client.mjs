@@ -120,11 +120,12 @@ export async function getVoices(address, timeoutMs = CHECK_TIMEOUT_MS) {
  * @param {Limits|null} limits the last status's; null names no number when busy
  * @returns {Promise<Response>}
  */
-export async function render(address, text, voiceId, limits) {
+export async function render(address, text, voiceId, limits, signal) {
     const response = await call(address, '/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voice: voiceId }),
+        signal,
     });
     if (!response.ok) {
         const message = await errorText(response);
@@ -181,12 +182,13 @@ function timeoutSignal(ms) {
     return controller.signal;
 }
 
-/** fetch, with a network failure or a time limit told in the user's words. */
+/** fetch, with a network failure or a time limit told in the user's words; the caller's abort passes through. */
 async function call(address, path, init, timeoutMs = 0) {
     const signal = timeoutMs ? timeoutSignal(timeoutMs) : undefined;
     try {
         return await fetch(address + path, signal ? { ...init, signal } : init);
     } catch (e) {
+        if (e?.name === 'AbortError') throw e;
         if (e?.name === 'TimeoutError') {
             throw new ServerError(`The VibeVoice server at ${address} did not answer within ${timeoutMs / 1000} seconds. A server just started may still be loading its model: its window says when it is ready.`);
         }

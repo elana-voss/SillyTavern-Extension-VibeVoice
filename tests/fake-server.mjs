@@ -1,7 +1,8 @@
 // A fake of the VibeVoice server's HTTP API for the tests: answers like the
 // real one, or fails in each way the real one (or the network) can. `mode`
 // is set per test: ok, refuse (status + JSON error), not-json, hang, drop,
-// not-audio, bad-shape. Its limits differ from the real server's, so a test
+// not-audio, bad-shape, hold (a render answered never; `holding` set when it
+// arrives, `renderClosed` when the client closes it). Its limits differ from the real server's, so a test
 // shows the extension takes them from /status.
 import http from 'node:http';
 
@@ -33,6 +34,8 @@ export async function startFake() {
         mode: 'ok',
         status: 500,
         message: 'the engine failed',
+        holding: false,
+        renderClosed: false,
         model: '1.5B',
         voices: [{ name: 'VCTK-p225-woman', voice_id: 'VCTK-p225-woman' }],
         limits: { max_request_bytes: 2 * 1024 * 1024, max_waiting_renders: 2, max_voice_seconds: 30, max_name_chars: 20 },
@@ -87,6 +90,11 @@ function answer(state, req, res, body) {
     }
     if (route === 'GET /voices') return send(res, 200, 'application/json', JSON.stringify(state.voices));
     if (route === 'POST /render') {
+        if (state.mode === 'hold') {
+            state.holding = true;
+            res.once('close', () => { state.renderClosed = true; });
+            return;
+        }
         if (state.mode === 'not-audio') return send(res, 200, 'text/plain', 'not audio');
         const { voice } = JSON.parse(body.toString('utf8'));
         if (!state.voices.some(v => v.voice_id === voice)) {

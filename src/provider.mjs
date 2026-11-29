@@ -1,6 +1,7 @@
 // The TTS provider SillyTavern's TTS extension calls (the interface of its
 // tts/index.js: settingsHtml, loadSettings, checkReady, onRefreshClick,
 // fetchTtsVoiceObjects, getVoice, previewTtsVoice, generateTts, dispose),
+// and stopRender, which index.js calls at ST's Stop and a chat change,
 // and what the panel shows in each state. ST's functions and the panel come
 // in as `deps`, so the tests run it in Node with fakes of both. The server's
 // limits are those of the last status check (null while not connected).
@@ -12,6 +13,9 @@ export { DEFAULT_ADDRESS };
 
 /** What the panel and an upload say while no server is connected. */
 export const CONNECT_FIRST = 'Connect to the server to add a voice.';
+
+/** What a cancelled render answers ST: an iterable of no audio. */
+const NO_AUDIO = { async *[Symbol.asyncIterator]() {} };
 
 /**
  * @typedef {object} Panel what src/panel.mjs draws
@@ -40,7 +44,15 @@ export const CONNECT_FIRST = 'Connect to the server to add a voice.';
  * @param {Deps} deps
  */
 export function createProviderClass(deps) {
+    /** The renders in flight, of every instance ST made. */
+    const renders = new Set();
+
     return class VibeVoiceTtsProvider {
+        /** Cancels the renders in flight (ST's Stop, a chat change); the server stops at the closed connection. */
+        static stopRender() {
+            for (const controller of renders) controller.abort();
+        }
+
         settings;
         /** @type {{name: string, voice_id: string}[]} */
         voices = [];
@@ -143,8 +155,27 @@ export function createProviderClass(deps) {
             return match;
         }
 
+        /**
+         * The audio ST queues. Read whole under the render's signal, so Stop or a
+         * chat change (stopRender) also cancels a download in progress; then the
+         * answer is an iterable of no audio: ST queues nothing and shows no toast.
+         */
         async generateTts(text, voiceId) {
-            return render(this.address, text, voiceId, this.limits);
+            const controller = new AbortController();
+            renders.add(controller);
+            try {
+                const response = await render(this.address, text, voiceId, this.limits, controller.signal);
+                return new Response(await response.blob());
+            } catch (error) {
+                if (controller.signal.aborted) return NO_AUDIO;
+                throw error;
+            } finally {
+                renders.delete(controller);
+            }
+        }
+
+        stopRender() {
+            VibeVoiceTtsProvider.stopRender();
         }
 
         /** ST does not catch a preview's failure, so it is shown here. */
