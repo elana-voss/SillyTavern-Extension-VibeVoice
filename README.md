@@ -1,50 +1,90 @@
 # SillyTavern-Extension-VibeVoice
 
-VibeVoice as a text-to-speech provider in SillyTavern. The voices are made
-by a VibeVoice server running on your own computer
-([SillyTavern-External-VibeVoice](https://github.com/elana-voss/SillyTavern-External-VibeVoice));
-this extension adds it to SillyTavern's TTS settings, lists the server's
-voices and adds new ones from an audio file (WAV, MP3 and what your browser
-can play).
+Text-to-speech for SillyTavern with Microsoft VibeVoice, running locally on
+your NVIDIA GPU. It has two parts: the
+[VibeVoice server](https://github.com/elana-voss/SillyTavern-External-VibeVoice),
+which generates the audio, and this extension, which connects SillyTavern to
+it. This page covers the setup of both.
 
-## Install
+## Requirements
 
-1. Install and start the server as its README says. It listens on
-   `http://127.0.0.1:8095`.
-2. In SillyTavern: Extensions (the cubes icon), Install extension, enter
-   `https://github.com/elana-voss/SillyTavern-Extension-VibeVoice`, Install.
-3. In Extensions, open TTS, choose **VibeVoice** under Select TTS Provider
-   and tick Enabled.
+- SillyTavern
+- NVIDIA GPU with a current driver and 4 GB VRAM (2 GB for the smaller model)
+- CPU with AVX2
+- Windows, or Linux with glibc 2.35 or later (Ubuntu 22.04, Debian 12)
+- 5 GB of free disk space
 
-## Use
+## Setup
 
-The VibeVoice part of the TTS settings shows:
+### 1. Start the server
 
-- **Server address**: `http://127.0.0.1:8095` by default. SillyTavern opened
-  in a phone's browser calls the server from the phone: there, enter the
-  computer's network address instead, such as `http://192.168.1.20:8095`.
-- **Status**: `Connected: model 1.5B, 16 voices`, or why there is no
-  connection and what to check.
-- **Add voice** (1.5B model only): press **Choose audio file** and pick a
-  recording of a few seconds of one person speaking (at most 60 seconds), give it a name (ASCII letters,
-  digits, spaces, `-` and `_`) and press Upload. A WAV file is sent as it
-  is; another file (WAV, MP3 and what your browser can play: FLAC and OGG
-  in most, M4A not in every browser) is first converted by the browser to a
-  24 kHz mono WAV. The server keeps it in its `voices` folder. With the 0.5B model, this part says that adding a voice
-  needs the 1.5B.
+1. Download the Windows or Linux zip from the
+   [latest release](https://github.com/elana-voss/SillyTavern-External-VibeVoice/releases/latest).
+2. Extract it. The folder's path must not contain accented or non-Latin
+   characters.
+3. Run `start.bat` in the extracted folder (Linux: `./start.sh`).
+4. At the first start, choose a model: press Enter for 1.5B (16 voices, and
+   you can add your own), or 2 for 0.5B (faster, two fixed voices). The
+   model is downloaded once.
 
-Each character's voice is chosen in the TTS settings' voice list, as for any
-provider. A voice can also be added without the extension: put a WAV file
-(only WAV there) into the server's `voices` folder and press the TTS settings' **Reload** button.
+The server is ready when it prints its address, `http://127.0.0.1:8095`.
+It runs until you close its window.
 
-The server's 16 starter voices (8 women, 8 men, named with speaker id and
-accent, such as `VCTK-p341-woman-American`) come from the
-[CSTR VCTK Corpus](https://doi.org/10.7488/ds/2645) (CC BY 4.0), which holds
-recordings of 110 English speakers with various accents. For more voices,
-download recordings of other speakers from there and add them as above.
+### 2. Install the extension
 
-When a line cannot be spoken (the server is not running, busy or the voice
-was removed), SillyTavern shows why in a message at the corner of the screen.
+1. In SillyTavern, open **Extensions** (the cubes icon) and click
+   **Install extension**.
+2. Enter `https://github.com/elana-voss/SillyTavern-Extension-VibeVoice`
+   and confirm.
+
+### 3. Connect and choose voices
+
+1. In **Extensions**, open **TTS** and set **Select TTS Provider** to
+   **VibeVoice**. **Status** now reads `Connected: model 1.5B, 16 voices`.
+2. In the voice list of the same panel, assign a voice to each character.
+3. Tick **Enabled**, and **Auto Generation** to have each new message read
+   aloud.
+
+Afterwards, start the server whenever you want to use TTS. It keeps the
+model you chose.
+
+## Troubleshooting
+
+- **Status reads "Not connected"**: the server window must be open, and
+  **Server address** must match the address the server printed (default
+  `http://127.0.0.1:8095`).
+- **The model download stops or reports 429**: see
+  [If the download stops](https://github.com/elana-voss/SillyTavern-External-VibeVoice#if-the-download-stops).
+- **Add voice shows no upload form**: the server runs the 0.5B model. Only
+  1.5B takes added voices.
+- **A message is not read aloud**: SillyTavern shows the reason in a
+  notification (server not running, busy, or the voice was removed).
+
+## Adding a voice
+
+Requires the 1.5B model. Under **Add voice** in the TTS panel, click
+**Choose audio file**, select a clear recording of one person speaking (10
+seconds is enough, 60 is the limit), enter a name (letters, digits, spaces,
+`-` and `_`) and click **Upload**. WAV and MP3 work, as does any other
+format your browser can decode. The voice then appears in the voice list.
+
+Alternatively, copy a WAV file into the server's `voices` folder and click
+**Reload** in the TTS panel.
+
+## Using a phone or another device
+
+If SillyTavern is opened in a browser on another device, that device
+connects to the server directly. Set **Server address** to the computer's
+network address, for example `http://192.168.1.20:8095`, and allow port 8095
+through the computer's firewall. The server has no password: any device
+that can reach the port can use it.
+
+## Included voices
+
+The 16 voices (8 women, 8 men, named by speaker id and accent, for example
+`VCTK-p341-woman-American`) are from the
+[CSTR VCTK Corpus](https://doi.org/10.7488/ds/2645) (CC BY 4.0), which has
+110 English speakers. Recordings of the others can be added as above.
 
 ## Development
 
