@@ -50,7 +50,7 @@ const { values: a } = parseArgs({
         stage: { type: 'string' }, bed: { type: 'string' }, pw: { type: 'string' }, shots: { type: 'string' },
         out: { type: 'string' }, st: { type: 'string', default: 'http://127.0.0.1:8001' },
         server: { type: 'string' }, audio: { type: 'string' },
-        name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
+        name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p284-man-Scottish' },
         serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
 });
