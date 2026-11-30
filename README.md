@@ -23,7 +23,7 @@ The VibeVoice part of the TTS settings shows:
 - **Server address**: `http://127.0.0.1:8095` by default. SillyTavern opened
   in a phone's browser calls the server from the phone: there, enter the
   computer's network address instead, such as `http://192.168.1.20:8095`.
-- **Status**: `Connected: model 1.5B, 5 voices`, or why there is no
+- **Status**: `Connected: model 1.5B, 16 voices`, or why there is no
   connection and what to check.
 - **Add voice** (1.5B model only): press **Choose audio file** and pick a
   recording of a few seconds of one person speaking (at most 60 seconds), give it a name (ASCII letters,
@@ -36,6 +36,12 @@ The VibeVoice part of the TTS settings shows:
 Each character's voice is chosen in the TTS settings' voice list, as for any
 provider. A voice can also be added without the extension: put a WAV file
 (only WAV there) into the server's `voices` folder and press the TTS settings' **Reload** button.
+
+The server's 16 starter voices (8 women, 8 men, named with speaker id and
+accent, such as `VCTK-p341-woman-American`) come from the
+[CSTR VCTK Corpus](https://doi.org/10.7488/ds/2645) (CC BY 4.0), which holds
+recordings of 110 English speakers with various accents. For more voices,
+download recordings of other speakers from there and add them as above.
 
 When a line cannot be spoken (the server is not running, busy or the voice
 was removed), SillyTavern shows why in a message at the corner of the screen.
