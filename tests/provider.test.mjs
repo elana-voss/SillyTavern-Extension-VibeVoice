@@ -215,6 +215,18 @@ test('upload of another audio file: converted to a 24 kHz 16-bit mono WAV, then 
     assert.equal(wav.readInt16LE(44), 8192);
 });
 
+test('upload: the address changed while converting: the voice goes to the server whose limits were checked', async () => {
+    let provider;
+    ({ provider } = make(async () => {
+        provider.settings.address = 'http://127.0.0.1:1';
+        return stereo(1);
+    }));
+    await provider.loadSettings({ address: fake.address });
+    const before = fake.state.voices.length;
+    await provider.onUpload(new File([new Uint8Array(3)], 'anna.mp3'), 'Anna');
+    assert.equal(fake.state.voices.length, before + 1);
+});
+
 test('upload of a file the browser cannot read: told to convert it to WAV, nothing sent', async () => {
     const { provider, seen } = make(async () => { throw new DOMException('Unable to decode audio data', 'EncodingError'); });
     await provider.loadSettings({ address: fake.address });

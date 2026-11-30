@@ -49,3 +49,7 @@ test('toVoiceWav: a file the decoder cannot read answers null', async () => {
     });
     assert.equal(wav, null);
 });
+
+test('toVoiceWav: a decoder that resolves without audio (an old callback-only decodeAudioData) answers null', async () => {
+    assert.equal(await toVoiceWav(new File([new Uint8Array(3)], 'a.mp3'), async () => undefined), null);
+});

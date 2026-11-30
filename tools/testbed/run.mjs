@@ -379,11 +379,17 @@ async function uploadThroughPanel() {
     await chooser.setFiles(a.audio);
     check(await panelText('vibevoice_tts_file_name') === path.basename(a.audio), `chosen file named: ${await panelText('vibevoice_tts_file_name')}`);
     await page.fill('#vibevoice_tts_name', a.name);
+    // Every text the result shows, recorded in the page: a short clip converts faster than a read from here.
+    await page.evaluate(() => {
+        const el = document.getElementById('vibevoice_tts_upload_result');
+        window.vibevoiceUploadTexts = [];
+        new MutationObserver(() => window.vibevoiceUploadTexts.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+    });
     await page.click('#vibevoice_tts_upload');
-    const first = await panelText('vibevoice_tts_upload_result');
-    const converts = !/\.wav$/i.test(a.audio);
-    check(first.startsWith(converts ? 'Converting' : 'Adding'), `first busy text: ${first}`);
     await page.waitForFunction(() => !/Adding|Converting/.test(document.getElementById('vibevoice_tts_upload_result')?.textContent ?? 'Adding'), null, { timeout: 60000 });
+    const texts = (await page.evaluate(() => window.vibevoiceUploadTexts)).map(t => t.split(' ')[0]);
+    const busy = !/\.wav$/i.test(a.audio) ? ['Converting', 'Adding'] : ['Adding'];
+    check(busy.every((t, i) => texts[i] === t), `busy texts: ${texts.join(', ')}`);
     const result = await panelText('vibevoice_tts_upload_result');
     check(result.startsWith('Added'), `upload: ${result}`);
     await page.waitForTimeout(1500);
