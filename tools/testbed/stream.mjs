@@ -3,7 +3,7 @@
 // (the owner's subscription endpoint: nothing billed beyond it), streaming on and
 // max tokens low; the key is read from NANOGPT_API_KEY at run time and given only
 // to the bed's ST (its secrets API, so its own data folder), never logged. Each case
-// asks Mira for one short reply (an *action* and quotes over two paragraphs), reads
+// asks Mira for one reply (an *action* and quotes over five short paragraphs), reads
 // the reply ST received (the chat's last message) and checks the texts that reached
 // the server against what ST's TTS code (public/scripts/extensions/tts/index.js)
 // makes of that reply, every other TTS setting off:
@@ -24,9 +24,11 @@ import { mapRows, renderedAll, settle } from './settings.mjs';
 /** The owner's subscription endpoint and model (plan, row 32): no other nano-gpt URL is used. */
 const BASE_URL = 'https://nano-gpt.com/api/subscription/v1';
 const MODEL = 'z-ai/glm-5.3';
-const MAX_TOKENS = '400';
-const PROMPT = 'Answer in character in exactly two short paragraphs separated by a blank line, under 60 words in total. '
-    + 'Paragraph one: an action in *asterisks* and one line of speech in "double quotes". Paragraph two: one more line in "double quotes".';
+const MAX_TOKENS = '800';
+// Five paragraphs, so line ends arrive over several of ST's 1000 ms ticks (index.js:43, 1242): two paragraphs
+// streamed in 2.9 s, their one line end 300 ms before GENERATION_ENDED, and no tick met it (run of X a5b7323).
+const PROMPT = 'Answer in character in exactly five short paragraphs separated by blank lines, each one or two sentences. '
+    + 'Among them: an action in *asterisks* and lines of speech in "double quotes".';
 const PERIODIC = '#tts_periodic_auto_generation';
 
 const stream = (name, label, on, piecewise) => ({
