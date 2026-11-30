@@ -2,9 +2,10 @@
 // "HTTP API"), called from the browser: GET /status, GET /voices, POST
 // /render, POST /voices. Each failure becomes a ServerError whose message
 // tells the user what happened and what to do; no ST import, so the tests
-// run it in Node against tests/fake-server.mjs. The server's limits (largest
-// request, waiting renders, longest voice, longest name) come from its
-// /status as Limits, so no number of the server is written here.
+// run it in Node against tests/fake-server.mjs (branch tests). The server's
+// limits (largest request, waiting renders, longest voice, longest name)
+// come from its /status as Limits, so no number of the server is written
+// here.
 
 /** An error whose text is shown to the user as is (ST prints `String(error)`). */
 export class ServerError extends Error {

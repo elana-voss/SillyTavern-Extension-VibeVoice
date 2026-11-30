@@ -39,12 +39,17 @@ was removed), SillyTavern shows why in a message at the corner of the screen.
 
 ## Development
 
-`npm test` runs the tests (Node 20 or later) against a fake of the server.
 `src/client.mjs` calls the server's HTTP API, `src/provider.mjs` is the
 provider SillyTavern's TTS extension calls, `src/panel.mjs` the panel,
 `src/player.mjs` plays a voice preview, and `index.js` connects them to
-SillyTavern. `tools/testbed/run.mjs` uses the extension once in a test
-SillyTavern in a headless browser (its head says how).
+SillyTavern.
+
+The tests live on the branch `tests` (main plus `tests/`, `tools/testbed/`,
+`package.json` and the workflow), so they never reach a user's SillyTavern,
+which installs the default branch. There, `npm test` runs the tests (Node 20
+or later) against a fake of the server, and `tools/testbed/run.mjs` uses the
+extension once in a test SillyTavern in a headless browser (its head says
+how).
 
 ## Licence
 
