@@ -47,8 +47,6 @@ const stream = (name, label, on, piecewise) => ({
         await t.toasts();
         const before = t.requests.length;
         const replied = await generate(t);
-        // Renders sent while the reply streamed in: the periodic path's own (1254-1289).
-        const early = t.requests.length - before;
         await settle(t);
         const sent = t.requests.slice(before);
         const shown = await t.toasts();
@@ -59,18 +57,23 @@ const stream = (name, label, on, piecewise) => ({
         const speakable = texts.every(x => /[\p{L}\p{N}]/u.test(x));
         let same = false;
         let want = null;
+        let cut = false;
         if (replied && reply && !reply.is_user) {
             const clean = await cleaner(t, reply.name, reply.mes);
             if (piecewise) {
                 same = cutsMatch(reply.mes, texts, clean);
+                cut = firstCutEarly(reply.mes, texts, clean);
             } else {
                 want = [clean(reply.mes)].filter(x => x && /[\p{L}\p{N}]/u.test(x));
                 same = texts.length === want.length && texts.every((x, i) => x === want[i]);
             }
         }
-        // Not exercised, so not passed: an empty reply, or (paragraphs) no line end or nothing sent while streaming.
+        // Not exercised, so not passed: an empty reply, or (paragraphs) no text cut by a tick. Only a tick cuts
+        // the reply at a line end (1273-1283, 1146-1147): with periodic + streaming ST never splits it otherwise
+        // (1188-1190). Request times cannot show it: ST's job queue is itself polled every 1000 ms (1573, 602-607),
+        // so a tick's text may reach the server after GENERATION_ENDED.
         const unexercised = !/[\p{L}\p{N}]/u.test(reply?.mes ?? '') ? 'the reply has no words'
-            : piecewise && !(reply.mes.trim().includes('\n') && early > 0) ? `periodic path not exercised (line end: ${reply.mes.trim().includes('\n')}, sent while streaming: ${early})` : '';
+            : piecewise && !cut ? `periodic path not exercised (line end: ${reply.mes.trim().includes('\n')}, texts: ${texts.length}, the first cut at a line end before the reply's end: ${cut})` : '';
         t.check(replied && !unexercised && renderedAll(t, sent.length) && same && speakable && shown.length === 0,
             `${name} (${label}): ${unexercised ? `${unexercised}; ` : ''}reply=${JSON.stringify(reply?.mes ?? null)} sent=${JSON.stringify(texts)}`
             + `${same || !want ? '' : ` want=${JSON.stringify(want)}`}${same || want ? '' : ' (not the reply cut at line ends: a piece dropped may be ST\'s, index.js:1141 after a lone "\\n" tick, a repeat 1146 at a line end at 0)'}`
@@ -190,6 +193,16 @@ export function pieces(text) {
     const out = new Set();
     for (let i = 0; i < cuts.length; i++) for (let j = i + 1; j < cuts.length; j++) out.add(text.slice(cuts[i], cuts[j]));
     return [...out];
+}
+
+/**
+ * Whether a tick cut the reply: more than one text sent, the first being a piece
+ * (cleaned by `clean`) that ends at a line end with words still after it.
+ */
+export function firstCutEarly(text, sent, clean) {
+    const ends = [...text.matchAll(/\n/g)].map(m => m.index).filter(k => /[\p{L}\p{N}]/u.test(text.slice(k)));
+    const starts = [0, ...ends];
+    return sent.length > 1 && ends.some(k => starts.some(i => i < k && clean(text.slice(i, k)) === sent[0]));
 }
 
 /**
