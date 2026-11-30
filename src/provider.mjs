@@ -3,11 +3,14 @@
 // fetchTtsVoiceObjects, getVoice, previewTtsVoice, generateTts, dispose),
 // and the static stopRender, which index.js calls at each of ST's stops (src/stop.mjs),
 // and what the panel shows in each state. ST's functions and the panel come
-// in as `deps`, so the tests run it in Node with fakes of both. The server's
-// limits are those of the last status check (null while not connected).
+// in as `deps`, so the tests run it in Node with fakes of both; so does the
+// browser's audio decoder, with which Add voice turns a file other than a WAV
+// into one (src/audio.mjs). The server's limits are those of the last status
+// check (null while not connected).
 import {
     checkVoiceName, CONNECT_FIRST, DEFAULT_ADDRESS, getStatus, getVoices, megabytes, normalizeAddress, render, uploadVoice, voiceNotOnServer,
 } from './client.mjs';
+import { isWav, toVoiceWav } from './audio.mjs';
 
 /** What a cancelled render answers ST: an iterable of no audio. */
 const NO_AUDIO = { async *[Symbol.asyncIterator]() {} };
@@ -32,6 +35,7 @@ const NO_AUDIO = { async *[Symbol.asyncIterator]() {} };
  * @property {(lang: string) => string} previewText ST's getPreviewString
  * @property {(blob: Blob) => Promise<void>} play plays a preview
  * @property {(error: unknown) => void} notify shows an error as a toast
+ * @property {(bytes: ArrayBuffer) => Promise<import('./audio.mjs').DecodedAudio>} decodeAudio the browser's decodeAudioData at the voice's rate
  */
 
 /**
@@ -193,23 +197,38 @@ export function createProviderClass(deps) {
             await deps.refreshVoiceMap();
         }
 
+        /** Adds the voice: a WAV as it is, another audio file converted to a WAV first. */
         async onUpload(file, rawName) {
             if (this.uploading) return;
             const name = String(rawName ?? '').trim();
             const limits = this.limits;
+            const tooLarge = `larger than the server takes (${limits ? megabytes(limits.requestBytes) : ''})`;
+            // The size first also caps what the browser decodes.
             const refusal = !limits ? CONNECT_FIRST
-                : !file ? 'Choose a WAV file.'
-                    : !/\.wav$/i.test(file.name) ? `"${file.name}" is not a WAV file (.wav).`
-                        : file.size > limits.requestBytes ? `The file is larger than the server takes (${megabytes(limits.requestBytes)}).`
-                            : checkVoiceName(name, limits);
+                : !file ? 'Choose an audio file.'
+                    : file.size > limits.requestBytes ? `The file is ${tooLarge}.`
+                        : checkVoiceName(name, limits);
             if (refusal) {
                 this.panel?.showUpload('error', refusal);
                 return;
             }
             this.uploading = true;
-            this.panel?.showUpload('busy', `Adding "${name}"...`);
             try {
-                const added = await uploadVoice(this.address, file, name, file.name, limits);
+                let wav = file;
+                let wavName = file.name;
+                if (!isWav(file.name)) {
+                    this.panel?.showUpload('busy', `Converting "${file.name}"...`);
+                    wav = await toVoiceWav(file, deps.decodeAudio);
+                    wavName = `${file.name.replace(/\.[^.]*$/, '')}.wav`;
+                    const problem = !wav ? `"${file.name}" cannot be read as audio by this browser; convert it to WAV.`
+                        : wav.size > limits.requestBytes ? `As WAV, "${file.name}" is ${tooLarge}; use a shorter clip.` : null;
+                    if (problem) {
+                        this.panel?.showUpload('error', problem);
+                        return;
+                    }
+                }
+                this.panel?.showUpload('busy', `Adding "${name}"...`);
+                const added = await uploadVoice(this.address, wav, name, wavName, limits);
                 this.panel?.clearUploadInputs();
                 this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list above.`);
             } catch (error) {
