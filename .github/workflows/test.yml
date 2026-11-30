@@ -1,12 +1,15 @@
 # The extension's tests (npm test: node --test over tests/*.test.mjs) at
-# every push and pull request. No npm install: the tests import nothing from
-# node_modules (Playwright, the devDependency, serves tools/testbed only), so
-# no browser is fetched. Node 24, whose --test takes the glob in package.json.
+# every push to the branch tests and pull request to it; main holds no tests
+# (they live here only). No npm install: the tests import nothing from
+# node_modules (tools/testbed takes Playwright from its --pw folder), so no
+# browser is fetched. Node 24, whose --test takes the glob in package.json.
 name: test
 
 on:
   push:
+    branches: [tests]
   pull_request:
+    branches: [tests]
 
 permissions:
   contents: read
