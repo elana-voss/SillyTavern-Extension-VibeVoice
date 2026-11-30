@@ -263,7 +263,11 @@ async function openTts() {
     await page.locator('#vibevoice_tts_panel').waitFor();
     // The bed's saved address (else the extension's default) set to --server; the run refuses to go on otherwise.
     const want = a.server.replace(/\/+$/, '');
-    if (await page.inputValue('#vibevoice_tts_address') !== want) await page.fill('#vibevoice_tts_address', want);
+    if (await page.inputValue('#vibevoice_tts_address') !== want) {
+        // The old address's answer erased, so the status read below is the new check's (a Connected line names no address).
+        await page.evaluate(() => { document.getElementById('vibevoice_tts_status').textContent = ''; });
+        await page.fill('#vibevoice_tts_address', want);
+    }
     const address = await page.inputValue('#vibevoice_tts_address');
     if (address !== want) throw new Error(`the panel's Server address is ${address}, not --server ${want}`);
     if (!(await page.locator('#tts_enabled').isChecked())) await page.locator('#tts_enabled').check();
@@ -280,7 +284,7 @@ function statusFrom(address, ms = 20000) {
     return page.waitForFunction(
         want => {
             const s = document.getElementById('vibevoice_tts_status')?.textContent ?? '';
-            return !/Checking/.test(s) && (s.startsWith('Connected') || s.includes(want));
+            return s !== '' && !/Checking/.test(s) && (s.startsWith('Connected') || s.includes(want));
         }, address, { timeout: ms },
     ).then(() => true, () => false);
 }

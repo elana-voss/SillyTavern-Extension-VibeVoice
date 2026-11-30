@@ -43,6 +43,8 @@ const stream = (name, label, on, piecewise) => ({
         await t.toasts();
         const before = t.requests.length;
         const replied = await generate(t);
+        // Renders sent while the reply streamed in: the periodic path's own (1254-1289).
+        const early = t.requests.length - before;
         await settle(t);
         const sent = t.requests.slice(before);
         const shown = await t.toasts();
@@ -62,9 +64,12 @@ const stream = (name, label, on, piecewise) => ({
                 same = texts.length === want.length && texts.every((x, i) => x === want[i]);
             }
         }
-        t.check(replied && renderedAll(t, sent.length) && same && speakable && shown.length === 0,
-            `${name} (${label}): reply=${JSON.stringify(reply?.mes ?? null)} sent=${JSON.stringify(texts)}`
-            + `${same || !want ? '' : ` want=${JSON.stringify(want)}`}${same || want ? '' : ' (not the reply cut at line ends)'}`
+        // Not exercised, so not passed: an empty reply, or (paragraphs) no line end or nothing sent while streaming.
+        const unexercised = !/[\p{L}\p{N}]/u.test(reply?.mes ?? '') ? 'the reply has no words'
+            : piecewise && !(reply.mes.trim().includes('\n') && early > 0) ? `periodic path not exercised (line end: ${reply.mes.trim().includes('\n')}, sent while streaming: ${early})` : '';
+        t.check(replied && !unexercised && renderedAll(t, sent.length) && same && speakable && shown.length === 0,
+            `${name} (${label}): ${unexercised ? `${unexercised}; ` : ''}reply=${JSON.stringify(reply?.mes ?? null)} sent=${JSON.stringify(texts)}`
+            + `${same || !want ? '' : ` want=${JSON.stringify(want)}`}${same || want ? '' : ' (not the reply cut at line ends: a piece dropped may be ST\'s, index.js:1141 after a lone "\\n" tick, a repeat 1146 at a line end at 0)'}`
             + ` toasts=${JSON.stringify(shown)}`);
     },
 });
@@ -94,11 +99,11 @@ async function connect(t) {
         return '';
     }, [BASE_URL, MODEL, MAX_TOKENS, process.env.NANOGPT_API_KEY]);
     if (ok) throw new Error(ok);
-    await t.page.waitForFunction(() => SillyTavern.getContext().onlineStatus !== 'no_connection', null, { timeout: 60000 })
-        .catch(() => { throw new Error(`the bed's ST did not connect to ${BASE_URL}`); });
-    const streaming = await t.page.evaluate(() => $('#stream_toggle').prop('checked'));
+    // ST bypasses the Custom source's status check (openai.js:4536-4570): the first generation shows whether the key works.
+    await t.page.waitForTimeout(3000);
+    const [streaming, status] = await t.page.evaluate(() => [$('#stream_toggle').prop('checked'), String(SillyTavern.getContext().onlineStatus)]);
     if (!streaming) throw new Error('the bed\'s ST has streaming off');
-    t.summary('CONNECTED', BASE_URL, MODEL, `max tokens ${MAX_TOKENS}, streaming on`);
+    t.summary('CONFIGURED', BASE_URL, MODEL, `max tokens ${MAX_TOKENS}, streaming on, ST's status: ${status.slice(0, 60)}`);
     connected = true;
 }
 
@@ -107,12 +112,24 @@ async function generate(t) {
     await t.page.evaluate(p => {
         const c = SillyTavern.getContext();
         window.__replied = false;
-        c.eventSource.once(c.eventTypes.CHARACTER_MESSAGE_RENDERED, () => { window.__replied = true; });
+        window.__onReply = () => { window.__replied = true; };
+        c.eventSource.once(c.eventTypes.CHARACTER_MESSAGE_RENDERED, window.__onReply);
         $('#send_textarea').val(p).trigger('input');
         $('#send_but').trigger('click');
     }, PROMPT);
-    return t.page.waitForFunction(() => window.__replied || window.__toasts.length > 0, null, { timeout: 180000 })
-        .then(() => t.page.evaluate(() => window.__replied), () => false);
+    // An error toast (ST's for a refused generation) or the time out: the generation stopped and its listener
+    // removed, so the next case's reply is its own.
+    const replied = await t.page.waitForFunction(() => window.__replied || window.__toasts.some(x => /error|fail|invalid|unauthori|refused|denied|\b[45]\d\d\b/i.test(x)),
+        null, { timeout: 180000 }).then(() => t.page.evaluate(() => window.__replied), () => false);
+    if (!replied) {
+        await t.page.evaluate(() => {
+            const c = SillyTavern.getContext();
+            c.eventSource.removeListener(c.eventTypes.CHARACTER_MESSAGE_RENDERED, window.__onReply);
+            $('#mes_stop').trigger('click');
+        });
+        await t.page.waitForTimeout(2000);
+    }
+    return replied;
 }
 
 /**
