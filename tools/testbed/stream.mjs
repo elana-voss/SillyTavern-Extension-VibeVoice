@@ -16,7 +16,9 @@
 //               cleans it (671-723), those of no letter or digit not sent.
 //   whole       Auto generation alone: the whole reply once, at the end (1192, 274-276).
 // A generation per case: at most two per full run. Texts go to
-// <shots>/stream-texts.json for hear.mjs. `t` is run.mjs's bed.
+// <shots>/stream-texts.json for hear.mjs. A STREAM line tells how the reply arrived
+// (streamed tokens, event times, the last message's length and first line end per
+// change; each change in the log's STREAM samples). `t` is run.mjs's bed.
 import { mapRows, renderedAll, settle } from './settings.mjs';
 
 /** The owner's subscription endpoint and model (plan, row 32): no other nano-gpt URL is used. */
@@ -114,6 +116,24 @@ async function generate(t) {
         window.__replied = false;
         window.__onReply = () => { window.__replied = true; };
         c.eventSource.once(c.eventTypes.CHARACTER_MESSAGE_RENDERED, window.__onReply);
+        // How the reply arrives: a line per change of the last message (length, first line end, text shown),
+        // the times of the generation's events and the count of streamed tokens, from the click on.
+        const t0 = performance.now();
+        const ms = () => Math.round(performance.now() - t0);
+        const s = window.__stream = { samples: [], events: [], tokens: 0, periodic: !!c.extensionSettings.tts?.periodic_auto_generation };
+        let prev = '';
+        s.timer = setInterval(() => {
+            const m = c.chat.at(-1);
+            if (!m) return;
+            const line = `${m.is_user ? 'user' : 'char'} mes=${m.mes.length} nl=${m.mes.indexOf('\n')} shown=${$('#chat .mes').last().find('.mes_text').text().length}`;
+            if (line !== prev) s.samples.push(`${ms()}ms ${line}`);
+            prev = line;
+        }, 100);
+        for (const e of ['GENERATION_STARTED', 'GENERATION_ENDED', 'CHARACTER_MESSAGE_RENDERED']) {
+            c.eventSource.once(c.eventTypes[e], () => s.events.push(`${e}@${ms()}ms`));
+        }
+        s.onToken = () => { s.tokens++; };
+        c.eventSource.on(c.eventTypes.STREAM_TOKEN_RECEIVED, s.onToken);
         $('#send_textarea').val(p).trigger('input');
         $('#send_but').trigger('click');
     }, PROMPT);
@@ -129,6 +149,16 @@ async function generate(t) {
         });
         await t.page.waitForTimeout(2000);
     }
+    const s = await t.page.evaluate(() => {
+        const c = SillyTavern.getContext();
+        const s = window.__stream;
+        clearInterval(s.timer);
+        c.eventSource.removeListener(c.eventTypes.STREAM_TOKEN_RECEIVED, s.onToken);
+        return { samples: s.samples, events: s.events, tokens: s.tokens, periodic: s.periodic };
+    });
+    t.log('STREAM samples', JSON.stringify(s.samples));
+    t.summary('STREAM', `periodic=${s.periodic} tokens=${s.tokens} events=${s.events.join(',')} changes=${s.samples.length}`
+        + ` first=${s.samples[0] ?? '-'} last=${s.samples.at(-1) ?? '-'}`);
     return replied;
 }
 
