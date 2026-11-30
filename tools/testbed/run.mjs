@@ -14,6 +14,8 @@
 //           a ready provider)
 //   stops05  ST's seven stops during a render (stops.mjs)
 //   voicemap05 every voice map assignment (voicemap.mjs)
+//   settings05 each of ST's TTS settings on once, the texts sent checked (settings.mjs);
+//              writes them to <shots>/settings-texts.json for hear.mjs
 // Both in the two --voices (by default the 0.5B's Carter and Emma; under the
 // 1.5B two of its WAV voices); --case <name> runs one of their cases alone.
 // A page error thrown in the extension's code fails every stage.
@@ -33,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { STOPS } from './stops.mjs';
 import { ASSIGNMENTS } from './voicemap.mjs';
+import { SETTINGS, writeTexts } from './settings.mjs';
 
 const { values: a } = parseArgs({
     options: {
@@ -43,15 +46,16 @@ const { values: a } = parseArgs({
         serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
 });
-const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05 --bed <ST folder>
+const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05|settings05 --bed <ST folder>
   --pw <folder whose node_modules holds playwright> --shots <folder>
   [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
   [--wav <file>, on and upload need it] [--name <new voice name>] [--voice <built-in voice>]
-  [--voices <first>,<second>: stops05 and voicemap05, default en-Carter_man,en-Emma]
+  [--voices <first>,<second>: stops05, voicemap05 and settings05 (the first), default en-Carter_man,en-Emma]
   [--case <name>: one case of stops05 (${STOPS.map(c => c.name).join(' ')})
-                  or voicemap05 (${ASSIGNMENTS.map(c => c.name).join(' ')})]
+                  or voicemap05 (${ASSIGNMENTS.map(c => c.name).join(' ')})
+                  or settings05 (${SETTINGS.map(c => c.name).join(' ')})]
   [--serverlog <the server's console log>: stops05 counts its 499 lines]`;
-const CASES = { stops05: STOPS, voicemap05: ASSIGNMENTS };
+const CASES = { stops05: STOPS, voicemap05: ASSIGNMENTS, settings05: SETTINGS };
 const STAGES = ['on', 'upload', 'panel', 'off', ...Object.keys(CASES)];
 const VOICES = a.voices.split(',').map(v => v.trim());
 const LONG = 'The road to the old mill runs along the river for three miles, past the orchards and the stone bridge. '
@@ -115,12 +119,20 @@ await page.addInitScript(() => {
 let statusCalls = 0;
 page.on('console', m => { if (m.type() === 'error') log('CONSOLE', m.text().slice(0, 200)); });
 const renders = [];
+/** settings05: the texts each case sent. */
+const records = [];
 // Sizes from the finished request: the page has read the body by then, so
 // response.body() is not available to the run.
 let sent = 0;
 const aborted = [];
+/** Every POST /render as sent: its whole text and voice. */
+const requests = [];
 page.on('request', q => {
-    if (q.method() === 'POST' && q.url().endsWith('/render')) { sent++; log('RENDER SENT', (q.postData() ?? '').slice(0, 60)); }
+    if (q.method() !== 'POST' || !q.url().endsWith('/render')) return;
+    sent++;
+    const body = JSON.parse(q.postData() ?? '{}');
+    requests.push({ text: String(body.text), voice: body.voice });
+    log('RENDER SENT', (q.postData() ?? '').slice(0, 60));
 });
 page.on('requestfailed', q => {
     if (q.method() !== 'POST' || !q.url().endsWith('/render')) return;
@@ -154,9 +166,12 @@ const statusIs = (re, ms = 20000) => page.waitForFunction(
 const closeDialogs = async () => { for (let i = 0; i < 3; i++) await page.keyboard.press('Escape'); };
 /** The voice map's select in the row labelled `label` (a character, [Default Voice], User or a multi-voice part). */
 const voiceRow = label => page.locator('.tts_voicemap_block_char').filter({ has: page.locator(`span:text-is('${label}')`) }).locator('select');
-/** ST's Narrate user messages, Multi-voice, Pass Asterisks and Only narrate quotes: those in `on` checked, the rest not; ST rebuilds the map after a change. */
+/** ST's TTS checkboxes but Enabled: those in `on` checked, the rest not; ST rebuilds the map after a change. */
+const SWITCHES = ['#tts_narrate_user', '#tts_auto_generation', '#tts_periodic_auto_generation', '#tts_narrate_by_paragraphs',
+    '#tts_narrate_quoted', '#tts_narrate_dialogues', '#tts_narrate_translated_only', '#tts_skip_codeblocks', '#tts_skip_tags',
+    '#tts_pass_asterisks', '#tts_multi_voice_enabled', '#tts_apply_regex'];
 async function switches(on) {
-    for (const id of ['#tts_narrate_user', '#tts_multi_voice_enabled', '#tts_pass_asterisks', '#tts_narrate_quoted']) {
+    for (const id of SWITCHES) {
         if ((await page.locator(id).isChecked()) === on.includes(id)) continue;
         await page.locator(id).setChecked(on.includes(id));
         await page.waitForTimeout(2500);
@@ -196,10 +211,12 @@ try {
     } else if (CASES[a.stage]) {
         const bed = {
             page, check, summary, log, toasts, waitFor, renders, aborted, sent: () => sent, closeDialogs, openTts,
-            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, switches, VOICES, LONG,
+            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, switches, VOICES, LONG, requests, reload,
+            record: (name, sent) => records.push(...sent.map(r => ({ case: name, ...r }))),
             cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
         };
         for (const c of cases) await c.run(bed);
+        if (a.stage === 'settings05') summary('TEXTS', writeTexts(a.shots, records));
     }
 } catch (error) {
     failed = true;
@@ -210,6 +227,15 @@ try {
     fs.writeFileSync(out, lines.join('\n') + '\n');
     console.log(`log: ${out}`);
     process.exit(failed ? 1 : 0);
+}
+
+/** The page loaded again (a run's own state gone), the TTS block open as openTts leaves it. */
+async function reload() {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.SillyTavern?.getContext?.()?.characters?.length > 0, null, { timeout: 60000 });
+    await page.waitForTimeout(2000);
+    await closeDialogs();
+    await openTts();
 }
 
 /** Extensions drawer and TTS block open, VibeVoice chosen, TTS on, auto generation off. */
@@ -329,18 +355,18 @@ async function addMessage(charName, text) {
 /**
  * Adds a message to the open chat and saves it: the persona's (`user`), the
  * named member's (`as`, in a group), else the chat character's; `swipes` are
- * earlier swipes, the text the one shown.
+ * earlier swipes, the text the one shown; `extra` the message's extra (display_text).
  */
-async function pushMessage(text, { user = false, as = null, swipes = [] } = {}) {
-    await page.evaluate(async ([x, u, who, earlier]) => {
+async function pushMessage(text, { user = false, as = null, swipes = [], extra = {} } = {}) {
+    await page.evaluate(async ([x, u, who, earlier, more]) => {
         const c = SillyTavern.getContext();
-        const m = { name: u ? c.name1 : (who ?? c.name2), is_user: u, is_system: false, send_date: Date.now(), mes: x, extra: {} };
+        const m = { name: u ? c.name1 : (who ?? c.name2), is_user: u, is_system: false, send_date: Date.now(), mes: x, extra: more };
         if (who) m.original_avatar = c.characters.find(ch => ch.name === who).avatar;
         if (earlier.length) Object.assign(m, { swipes: [...earlier, x], swipe_id: earlier.length, swipe_info: [...earlier, x].map(() => ({})) });
         c.chat.push(m);
         c.addOneMessage(m);
         await c.saveChat();
-    }, [text, user, as, swipes]);
+    }, [text, user, as, swipes, extra]);
     await page.waitForTimeout(1000);
 }
 
