@@ -32,6 +32,7 @@ export function silentWav() {
 export async function startFake() {
     const state = {
         mode: 'ok',
+        renderRequests: 0,
         status: 500,
         message: 'the engine failed',
         holding: false,
@@ -90,6 +91,7 @@ function answer(state, req, res, body) {
     }
     if (route === 'GET /voices') return send(res, 200, 'application/json', JSON.stringify(state.voices));
     if (route === 'POST /render') {
+        state.renderRequests++;
         if (state.mode === 'hold') {
             state.holding = true;
             res.once('close', () => { state.renderClosed = true; });

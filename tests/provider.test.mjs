@@ -90,6 +90,19 @@ test('generateTts answers the audio Response ST queues', async () => {
     assert.equal((await response.blob()).type, 'audio/wav');
 });
 
+test('generateTts sends no text without a letter or digit (the " ... " ST puts between quotes): no audio, no request', async () => {
+    const { provider } = make();
+    await provider.loadSettings({ address: fake.address });
+    const before = fake.state.renderRequests;
+    for (const text of [' ... ', '.', '—', '!?', '']) {
+        const chunks = [];
+        for await (const chunk of await provider.generateTts(text, 'VCTK-p225-woman')) chunks.push(chunk);
+        assert.deepEqual(chunks, [], JSON.stringify(text));
+    }
+    assert.equal(fake.state.renderRequests, before);
+    assert.equal((await (await provider.generateTts('2.', 'VCTK-p225-woman')).blob()).type, 'audio/wav');
+});
+
 /** Waits until `check` holds, 2 s at most. */
 async function until(check) {
     for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 10));

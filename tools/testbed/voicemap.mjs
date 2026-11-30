@@ -84,6 +84,12 @@ export const ASSIGNMENTS = [
     multiPart('multi-quotes', PARTS[0]),
     multiPart('multi-asterisks', PARTS[1]),
     multiPart('multi-other', PARTS[2]),
+    // The owner's report: ST joins the quotes with its separator " ... "; Multi-voice sends that alone as Other text.
+    // Only the two quotes are rendered, in the Quotes voice; a render of " ... " (no letter or digit) fails the case.
+    assignment('quotes-gap', (a, b) => `Only narrate quotes + multi-voice, Quotes in ${a}, Other text in ${b}: no render of the separator`,
+        { on: [...MULTI, '#tts_narrate_quoted'], message: '"Hello there." She smiles. "Come in."',
+            rows: (a, b) => ({ [DEFAULT]: a, 'Mira ("Quotes")': a, 'Mira (*Text inside asterisks*)': a, 'Mira (Other text)': b }) },
+        narrateLast, a => [['Hello there', a], ['Come in', a]]),
     assignment('multi-persona', (a, b) => `multi-voice, the persona's Quotes in ${b}, Other text in ${a}`,
         { on: [NARRATE_USER, ...MULTI], message: USER_LINE, user: true, rows: (a, b) => ({ [DEFAULT]: a, 'User ("Quotes")': b, 'User (Other text)': a }) },
         narrateLast, (a, b) => [['Persona quotes', b], ['I answer', a]]),

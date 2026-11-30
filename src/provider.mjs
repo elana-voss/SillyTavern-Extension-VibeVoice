@@ -153,9 +153,12 @@ export function createProviderClass(deps) {
         /**
          * The audio ST queues. Read whole under the render's signal, so Stop or a
          * chat change (stopRender) also cancels a download in progress; then the
-         * answer is an iterable of no audio: ST queues nothing and shows no toast.
+         * answer is an iterable of no audio: ST queues nothing and shows no toast;
+         * so it is for a text with no letter or digit, which is not sent.
          */
         async generateTts(text, voiceId) {
+            // ST's separator between quotes (" ... ") reaches here alone under Multi-voice: nothing to speak, nothing to send.
+            if (!/[\p{L}\p{N}]/u.test(text)) return NO_AUDIO;
             const controller = new AbortController();
             renders.add(controller);
             try {
