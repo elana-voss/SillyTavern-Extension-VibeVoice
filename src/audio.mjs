@@ -67,11 +67,11 @@ function mono(audio) {
  * @returns {Promise<Blob|null>}
  */
 export async function toVoiceWav(file, decode) {
-    let audio;
     try {
-        audio = await decode(await file.arrayBuffer());
+        // An old callback-only decodeAudioData resolves to undefined: mono throws, read as not decoded.
+        const audio = await decode(await file.arrayBuffer());
+        return new Blob([encodeWav(mono(audio), audio.sampleRate)], { type: 'audio/wav' });
     } catch {
         return null; // the caller names the file and asks for a WAV
     }
-    return new Blob([encodeWav(mono(audio), audio.sampleRate)], { type: 'audio/wav' });
 }

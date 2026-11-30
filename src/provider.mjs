@@ -214,6 +214,8 @@ export function createProviderClass(deps) {
             }
             this.uploading = true;
             try {
+                // Taken with the limits: a new address typed while converting has not had its limits checked here.
+                const address = this.address;
                 let wav = file;
                 let wavName = file.name;
                 if (!isWav(file.name)) {
@@ -228,7 +230,7 @@ export function createProviderClass(deps) {
                     }
                 }
                 this.panel?.showUpload('busy', `Adding "${name}"...`);
-                const added = await uploadVoice(this.address, wav, name, wavName, limits);
+                const added = await uploadVoice(address, wav, name, wavName, limits);
                 this.panel?.clearUploadInputs();
                 this.panel?.showUpload('ok', `Added the voice "${added.name}". Give it to a character in the voice list above.`);
             } catch (error) {
