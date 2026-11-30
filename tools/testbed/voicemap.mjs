@@ -12,6 +12,7 @@
 // before its queue reads it, an ST fault) and with a name in no map (ST's
 // toast). Each case sets up its own chat, switches, message and rows, so
 // run.mjs's --case runs it alone. `t` is run.mjs's bed: its page, records and helpers.
+import { audible, narrateLast, setRows } from './bed.mjs';
 
 const DEFAULT = '[Default Voice]';
 const DISABLED = 'disabled';
@@ -130,18 +131,6 @@ async function group(t) {
     await hear(t, 'group: Mira', narrate(-1), [['Mira answers', a]]);
 }
 
-/** Sets voice map rows by their label; waits for each row (ST rebuilds the map on a chat or setting change). */
-async function setRows(t, rows) {
-    for (const [label, voice] of Object.entries(rows)) {
-        const select = t.voiceRow(label);
-        await select.waitFor({ timeout: 20000 });
-        await select.selectOption(voice);
-    }
-    await t.page.waitForTimeout(500);
-}
-
-function narrateLast(t) { return t.narrateLast(); }
-
 function speakAs(name, text) {
     return t => t.page.evaluate(([n, x]) => SillyTavern.getContext().executeSlashCommandsWithOptions(`/speak voice="${n}" ${x}`), [name, text]);
 }
@@ -171,7 +160,7 @@ async function hear(t, label, act, want) {
     const shown = await t.toasts();
     const right = fresh.length === want.length && fresh.every(r => {
         const part = want.find(([start]) => r.text.startsWith(start));
-        return part && r.voice === part[1] && r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44;
+        return part && r.voice === part[1] && audible(r);
     });
     t.check(done && played && right && shown.length === 0, `${label}: renders=${JSON.stringify(fresh.map(r => [r.status, r.voice, r.text]))} toasts=${JSON.stringify(shown)}`);
     // Let it finish: the next case's narration would queue behind it.

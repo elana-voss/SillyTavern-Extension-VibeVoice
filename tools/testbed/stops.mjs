@@ -7,6 +7,7 @@
 // and plays, else the next narration renders at once. Mira speaks in the
 // second of run.mjs's --voices, Seraphina in the first. Each stop is a case
 // run.mjs's --case names. `t` is run.mjs's bed: its page, records and helpers.
+import { audible, narrateLast } from './bed.mjs';
 
 const SHORT = 'Hold the lamp a little higher, please.';
 const SPOKEN = 'A short line for the speak command.';
@@ -42,7 +43,7 @@ async function stopDuring(t, what, act, { swipes = false, starts = null } = {}) 
     await t.silence();
     await t.toasts();
     const [before, abortedBefore, cancelsBefore] = [t.renders.length, t.aborted.length, t.cancels()];
-    const started = await t.narrateLast();
+    const started = await narrateLast(t);
     await page.waitForTimeout(1500);
     const at = Date.now();
     await act();
@@ -66,7 +67,7 @@ async function stopDuring(t, what, act, { swipes = false, starts = null } = {}) 
     // Narrate all queues the whole chat from its first message: its first render is that one.
     const first = fresh[0];
     const own = starts === 'first' ? first && !t.LONG.startsWith(first.text) : first && starts.startsWith(first.text);
-    t.check(common && played && own && first.status === 200 && first.type.startsWith('audio/wav') && first.size > 44
+    t.check(common && played && own && audible(first)
         && (starts === 'first' || longDone === 0), `${what} during a render: the old one aborted, its own render 200 and playing; ${detail}`);
     // Narrate all goes on through the chat: stopped here (its next render may be aborted too).
     // A click while nothing plays would narrate the last message: only while playing.

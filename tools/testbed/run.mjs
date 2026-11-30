@@ -31,6 +31,7 @@
 // stage's check fails.
 //
 // The bed: a temporary copy of a SillyTavern install, built by copy-st.mjs.
+// What the stages share is in bed.mjs; no stage imports another.
 //
 // Usage: USAGE below.
 import fs from 'node:fs';
@@ -40,8 +41,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { STOPS } from './stops.mjs';
 import { ASSIGNMENTS } from './voicemap.mjs';
-import { SETTINGS, writeTexts } from './settings.mjs';
+import { SETTINGS } from './settings.mjs';
 import { STREAMS } from './stream.mjs';
+import { audible, writeTexts } from './bed.mjs';
 
 const { values: a } = parseArgs({
     options: {
@@ -226,7 +228,7 @@ try {
     } else if (CASES[a.stage]) {
         const bed = {
             page, check, summary, log, toasts, waitFor, renders, aborted, sent: () => sent, closeDialogs, openTts,
-            addMessage, pushMessage, openChat, speak, narrateLast, voiceRow, silence, switches, VOICES, LONG, requests, reload,
+            addMessage, pushMessage, openChat, speak, voiceRow, silence, switches, VOICES, LONG, requests, reload,
             record: (name, sent) => records.push(...sent.map(r => ({ case: name, ...r }))),
             cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
         };
@@ -314,7 +316,7 @@ async function useControls() {
     const rendered = await waitFor(() => renders.length > before, 180000);
     const shown = await toasts();
     const r = renders[before];
-    check(rendered && r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44 && r.voice === a.voice && shown.length === 0,
+    check(rendered && audible(r) && r.voice === a.voice && shown.length === 0,
         `preview of ${a.voice}: ${JSON.stringify(r ?? null)} toasts=${JSON.stringify(shown)}`);
     await closeDialogs();
     // Escape closes the Extensions drawer too, animated: Reload still counts as
@@ -406,13 +408,6 @@ async function pushMessage(text, { user = false, as = null, swipes = [], extra =
     await page.waitForTimeout(1000);
 }
 
-/** The last message narrated and its own request started. */
-async function narrateLast() {
-    const before = sent;
-    await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
-    return waitFor(() => sent > before, 20000);
-}
-
 /** Opens the character's chat and, with a voice, sets it in the voice map; returns the map's select. */
 async function openChat(charName, voice) {
     await page.evaluate(async n => {
@@ -460,7 +455,7 @@ async function speak(charName, voice) {
     summary('SPOKE', charName, `voice=${voice ?? '(as mapped)'}`, `renders=${JSON.stringify(fresh)}`, `audio=${audio}`, `toasts=${JSON.stringify(shown)}`);
     // Its own line, in the voice set: a render of another text or voice fails the check.
     if (voice) {
-        check(played && fresh.length > 0 && fresh.every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44
+        check(played && fresh.length > 0 && fresh.every(r => audible(r)
             && r.voice === voice && said.startsWith(r.text.slice(0, 20))), `${charName} spoke with ${voice}`);
     } else {
         // Off from the page load, ST builds no voice map and its own toast says so

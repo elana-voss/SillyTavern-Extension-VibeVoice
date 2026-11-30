@@ -11,8 +11,7 @@
 // voice map's [Default Voice], disabled and per-character rows are voicemap.mjs's
 // cases; streaming and periodic auto generation are stream.mjs's (stage stream05).
 // `t` is run.mjs's bed.
-import fs from 'node:fs';
-import path from 'node:path';
+import { hasWords, narrateLast, renderedAll, rowsIn, setRows, settle } from './bed.mjs';
 
 /** The message. Lines matter: Narrate by paragraphs splits at '\n' (index.js:279). */
 export const MESSAGE = '"Good evening," Mira says. The rain has stopped. "Come in." — *She smiles.*\n'
@@ -59,7 +58,7 @@ const setting = (name, label, { on = [], pattern = '', rate = 1, display = null,
         await setInput(t, '#playback_rate', String(rate), 'input');
         // Under Multi-voice ST's map has the part rows instead of a character's own (index.js:1326-1335).
         const rows = on.includes(MULTI) ? MIRA_ROWS : ['Mira', 'User'];
-        await mapRows(t, ['[Default Voice]', ...rows], a);
+        await setRows(t, rowsIn(['[Default Voice]', ...rows], a));
         await speak(t, name, label, { display, user, act, rate, message }, want);
     },
 });
@@ -127,18 +126,6 @@ async function setInput(t, selector, value, event) {
     }, [selector, value, event]);
 }
 
-/** The bed's requests settled: each sent one answered or failed, and nothing new for `quiet` ms. */
-export async function settle(t, quiet = 4000) {
-    let seen = -1;
-    while (seen !== t.requests.length) {
-        seen = t.requests.length;
-        await t.waitFor(() => t.sent() === t.renders.length + t.aborted.length, 180000);
-        await t.page.waitForTimeout(quiet);
-    }
-    await t.page.waitForFunction(() => document.getElementById('tts_audio')?.paused !== false, null, { timeout: 180000 })
-        .catch(() => { /* the next case's check shows it */ });
-}
-
 /** Pushes the message, speaks it as `act` says and checks the texts sent against `want`. */
 async function speak(t, name, label, { display, user, act, rate, message }, want) {
     const { page } = t;
@@ -162,7 +149,7 @@ async function speak(t, name, label, { display, user, act, rate, message }, want
         await page.waitForTimeout(1000);
         await page.evaluate(() => [...document.querySelectorAll('#chat .mes')].pop().querySelector('.mes_narrate').click());
     } else {
-        await t.narrateLast();
+        await narrateLast(t);
         if (rate !== 1) {
             rateSeen = await page.waitForFunction(() => { const el = document.getElementById('tts_audio'); return el?.currentTime > 0.2 && el.playbackRate; },
                 null, { timeout: 180000 }).then(h => h.jsonValue(), () => null);
@@ -172,7 +159,7 @@ async function speak(t, name, label, { display, user, act, rate, message }, want
     const sent = t.requests.slice(before);
     const shown = await t.toasts();
     t.record(name, sent);
-    const speakable = sent.every(r => /[\p{L}\p{N}]/u.test(r.text));
+    const speakable = sent.every(r => hasWords(r.text));
     const same = sent.length === want.length && sent.every((r, i) => r.text === want[i]);
     const ok = renderedAll(t, sent.length) && same && speakable && shown.length === 0 && (rate === 1 || rateSeen === rate);
     t.check(ok, `${name} (${label}): sent=${JSON.stringify(sent.map(r => r.text))}${same ? '' : ` want=${JSON.stringify(want)}`}`
@@ -181,32 +168,10 @@ async function speak(t, name, label, { display, user, act, rate, message }, want
     if (rate !== 1) await setInput(t, '#playback_rate', '1', 'input');
 }
 
-/** The last `count` renders answered 200 with audio. */
-export function renderedAll(t, count) {
-    return count === 0 || t.renders.slice(-count).every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44);
-}
-
 /** ST's event after a message is drawn, as its generation sends it (index.js:1580-1581). */
 function emitRendered(t, user) {
     return t.page.evaluate(async u => {
         const c = SillyTavern.getContext();
         await c.eventSource.emit(u ? c.eventTypes.USER_MESSAGE_RENDERED : c.eventTypes.CHARACTER_MESSAGE_RENDERED, c.chat.length - 1);
     }, user);
-}
-
-/** The voice map's rows set to `voice`. */
-export async function mapRows(t, rows, voice) {
-    for (const row of rows) {
-        const select = t.voiceRow(row);
-        await select.waitFor({ timeout: 20000 });
-        await select.selectOption(voice);
-    }
-    await t.page.waitForTimeout(500);
-}
-
-/** Writes the texts each case sent, for hear.mjs, to <shots>/<name>. */
-export function writeTexts(shots, records, name = 'settings-texts.json') {
-    const file = path.join(shots, name);
-    fs.writeFileSync(file, JSON.stringify(records, null, 1) + '\n');
-    return file;
 }
