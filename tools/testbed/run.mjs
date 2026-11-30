@@ -16,6 +16,9 @@
 //   voicemap05 every voice map assignment (voicemap.mjs)
 //   settings05 each of ST's TTS settings on once, the texts sent checked (settings.mjs);
 //              writes them to <shots>/settings-texts.json for hear.mjs
+//   stream05 a reply streamed in by a language model, Narrate by paragraphs (when
+//            streaming) on and off (stream.mjs; NANOGPT_API_KEY in the environment);
+//            writes <shots>/stream-texts.json for hear.mjs
 // Both in the two --voices (by default the 0.5B's Carter and Emma; under the
 // 1.5B two of its WAV voices); --case <name> runs one of their cases alone.
 // A page error thrown in the extension's code fails every stage.
@@ -38,6 +41,7 @@ import { parseArgs } from 'node:util';
 import { STOPS } from './stops.mjs';
 import { ASSIGNMENTS } from './voicemap.mjs';
 import { SETTINGS, writeTexts } from './settings.mjs';
+import { STREAMS } from './stream.mjs';
 
 const { values: a } = parseArgs({
     options: {
@@ -48,7 +52,7 @@ const { values: a } = parseArgs({
         serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
 });
-const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05|settings05 --bed <ST folder>
+const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05|settings05|stream05 --bed <ST folder>
   --pw <folder whose node_modules holds playwright> --shots <folder>
   --server <the test's VibeVoice server; no default: 8095 may be the owner's own>
   [--out <log file>] [--st http://127.0.0.1:8001]
@@ -56,9 +60,12 @@ const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|sto
   [--voices <first>,<second>: stops05, voicemap05 and settings05 (the first), default en-Carter_man,en-Emma]
   [--case <name>: one case of stops05 (${STOPS.map(c => c.name).join(' ')})
                   or voicemap05 (${ASSIGNMENTS.map(c => c.name).join(' ')})
-                  or settings05 (${SETTINGS.map(c => c.name).join(' ')})]
+                  or settings05 (${SETTINGS.map(c => c.name).join(' ')})
+                  or stream05 (${STREAMS.map(c => c.name).join(' ')})]
   [--serverlog <the server's console log>: stops05 counts its 499 lines]`;
-const CASES = { stops05: STOPS, voicemap05: ASSIGNMENTS, settings05: SETTINGS };
+const CASES = { stops05: STOPS, voicemap05: ASSIGNMENTS, settings05: SETTINGS, stream05: STREAMS };
+/** The stages whose texts hear.mjs takes, and their file in --shots. */
+const TEXTS = { settings05: 'settings-texts.json', stream05: 'stream-texts.json' };
 const STAGES = ['on', 'upload', 'panel', 'off', ...Object.keys(CASES)];
 const VOICES = a.voices.split(',').map(v => v.trim());
 const LONG = 'The road to the old mill runs along the river for three miles, past the orchards and the stone bridge. '
@@ -127,7 +134,7 @@ await page.addInitScript(() => {
 let statusCalls = 0;
 page.on('console', m => { if (m.type() === 'error') log('CONSOLE', m.text().slice(0, 200)); });
 const renders = [];
-/** settings05: the texts each case sent. */
+/** settings05 and stream05: the texts each case sent. */
 const records = [];
 // Sizes from the finished request: the page has read the body by then, so
 // response.body() is not available to the run.
@@ -224,7 +231,7 @@ try {
             cancels: () => (a.serverlog ? (fs.readFileSync(a.serverlog, 'utf8').match(/ -> 499 /g) ?? []).length : null),
         };
         for (const c of cases) await c.run(bed);
-        if (a.stage === 'settings05') summary('TEXTS', writeTexts(a.shots, records));
+        if (TEXTS[a.stage]) summary('TEXTS', writeTexts(a.shots, records, TEXTS[a.stage]));
     }
 } catch (error) {
     failed = true;
@@ -263,7 +270,19 @@ async function openTts() {
     // ST's auto generation speaks a chat's first message as it opens, in the voice
     // mapped before the run sets one: off, so each render is the narrate's own.
     if (await page.locator('#tts_auto_generation').isChecked()) await page.locator('#tts_auto_generation').uncheck();
-    await page.waitForFunction(() => !/Checking/.test(document.getElementById('vibevoice_tts_status')?.textContent ?? 'Checking'), null, { timeout: 20000 });
+    // The panel asks again only after a pause in typing: until then it shows the old address's
+    // answer. Settled is an answer from --server: connected, or an error naming it.
+    if (!(await statusFrom(want))) throw new Error(`the panel's status is not an answer from --server ${want}: ${await panelText('vibevoice_tts_status')}`);
+}
+
+/** The status settled (not Checking) and from `address`: connected, or an error that names it. */
+function statusFrom(address, ms = 20000) {
+    return page.waitForFunction(
+        want => {
+            const s = document.getElementById('vibevoice_tts_status')?.textContent ?? '';
+            return !/Checking/.test(s) && (s.startsWith('Connected') || s.includes(want));
+        }, address, { timeout: ms },
+    ).then(() => true, () => false);
 }
 
 /** What the panel tells the user: not reached (off), or the model, its voices and whether Add voice is open. */

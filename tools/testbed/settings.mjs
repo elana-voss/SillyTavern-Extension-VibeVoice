@@ -9,7 +9,7 @@
 // src/provider.mjs generateTts), and that none without a letter or digit is sent.
 // The texts sent are written to <shots>/settings-texts.json for hear.mjs. The
 // voice map's [Default Voice], disabled and per-character rows are voicemap.mjs's
-// cases; streaming and periodic auto generation need a language model (plan, row 32).
+// cases; streaming and periodic auto generation are stream.mjs's (stage stream05).
 // `t` is run.mjs's bed.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,12 +59,7 @@ const setting = (name, label, { on = [], pattern = '', rate = 1, display = null,
         await setInput(t, '#playback_rate', String(rate), 'input');
         // Under Multi-voice ST's map has the part rows instead of a character's own (index.js:1326-1335).
         const rows = on.includes(MULTI) ? MIRA_ROWS : ['Mira', 'User'];
-        for (const row of ['[Default Voice]', ...rows]) {
-            const select = t.voiceRow(row);
-            await select.waitFor({ timeout: 20000 });
-            await select.selectOption(a);
-        }
-        await t.page.waitForTimeout(500);
+        await mapRows(t, ['[Default Voice]', ...rows], a);
         await speak(t, name, label, { display, user, act, rate, message }, want);
     },
 });
@@ -133,7 +128,7 @@ async function setInput(t, selector, value, event) {
 }
 
 /** The bed's requests settled: each sent one answered or failed, and nothing new for `quiet` ms. */
-async function settle(t, quiet = 4000) {
+export async function settle(t, quiet = 4000) {
     let seen = -1;
     while (seen !== t.requests.length) {
         seen = t.requests.length;
@@ -187,7 +182,7 @@ async function speak(t, name, label, { display, user, act, rate, message }, want
 }
 
 /** The last `count` renders answered 200 with audio. */
-function renderedAll(t, count) {
+export function renderedAll(t, count) {
     return count === 0 || t.renders.slice(-count).every(r => r.status === 200 && r.type.startsWith('audio/wav') && r.size > 44);
 }
 
@@ -199,9 +194,19 @@ function emitRendered(t, user) {
     }, user);
 }
 
-/** Writes the texts each case sent, for hear.mjs. */
-export function writeTexts(shots, records) {
-    const file = path.join(shots, 'settings-texts.json');
+/** The voice map's rows set to `voice`. */
+export async function mapRows(t, rows, voice) {
+    for (const row of rows) {
+        const select = t.voiceRow(row);
+        await select.waitFor({ timeout: 20000 });
+        await select.selectOption(voice);
+    }
+    await t.page.waitForTimeout(500);
+}
+
+/** Writes the texts each case sent, for hear.mjs, to <shots>/<name>. */
+export function writeTexts(shots, records, name = 'settings-texts.json') {
+    const file = path.join(shots, name);
     fs.writeFileSync(file, JSON.stringify(records, null, 1) + '\n');
     return file;
 }
