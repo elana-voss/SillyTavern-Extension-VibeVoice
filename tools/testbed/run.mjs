@@ -20,6 +20,8 @@
 // 1.5B two of its WAV voices); --case <name> runs one of their cases alone.
 // A page error thrown in the extension's code fails every stage.
 // The bed and the VibeVoice server are started beforehand by the caller. The
+// panel's address is set to --server (required) and the run stops if it differs;
+// the page's requests to any other local server are aborted. The
 // bed needs firstRun false in its user settings (else ST's welcome screen
 // hides the characters) and two characters, which the run creates if absent.
 // Writes every line to --out and prints the summary lines; exits 1 when the
@@ -41,14 +43,15 @@ const { values: a } = parseArgs({
     options: {
         stage: { type: 'string' }, bed: { type: 'string' }, pw: { type: 'string' }, shots: { type: 'string' },
         out: { type: 'string' }, st: { type: 'string', default: 'http://127.0.0.1:8001' },
-        server: { type: 'string', default: 'http://127.0.0.1:8095' }, wav: { type: 'string' },
+        server: { type: 'string' }, wav: { type: 'string' },
         name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
         serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
 });
 const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|stops05|voicemap05|settings05 --bed <ST folder>
   --pw <folder whose node_modules holds playwright> --shots <folder>
-  [--out <log file>] [--st http://127.0.0.1:8001] [--server http://127.0.0.1:8095]
+  --server <the test's VibeVoice server; no default: 8095 may be the owner's own>
+  [--out <log file>] [--st http://127.0.0.1:8001]
   [--wav <file>, on and upload need it] [--name <new voice name>] [--voice <built-in voice>]
   [--voices <first>,<second>: stops05, voicemap05 and settings05 (the first), default en-Carter_man,en-Emma]
   [--case <name>: one case of stops05 (${STOPS.map(c => c.name).join(' ')})
@@ -63,7 +66,7 @@ const LONG = 'The road to the old mill runs along the river for three miles, pas
     + 'hoping for the ones that fall. By the time the carts reach the mill the sun is low, the water is dark, '
     + 'and the miller has lit the lamps in every window so the drivers can find the yard.';
 const cases = (Object.hasOwn(CASES, a.stage) ? CASES[a.stage] : []).filter(c => !a.case || c.name === a.case);
-if (!STAGES.includes(a.stage) || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)
+if (!STAGES.includes(a.stage) || !a.server || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)
     || VOICES.length !== 2 || VOICES.some(v => !v) || (a.case && cases.length === 0)) {
     console.error(USAGE);
     process.exit(2);
@@ -93,6 +96,11 @@ const { chromium } = createRequire(path.join(a.pw, 'package.json'))('playwright'
 const serverHost = new URL(a.server).host;
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+// The run reaches no local server but the bed's ST and --server: the extension's default
+// address (8095) may be the owner's own voice server. Each other one is aborted and logged.
+const stHost = new URL(a.st).host;
+await page.route(url => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(:|$)/.test(url.host) && ![stHost, serverHost].includes(url.host),
+    r => { log('BLOCKED', r.request().method(), r.request().url()); return r.abort('blockedbyclient'); });
 // A page error thrown in the extension's own code fails the run.
 page.on('pageerror', e => {
     log('PAGEERROR', e.message);
@@ -246,6 +254,11 @@ async function openTts() {
     if (!(await page.locator('#tts_provider').isVisible())) await ttsHeader.click();
     await page.selectOption('#tts_provider', 'VibeVoice');
     await page.locator('#vibevoice_tts_panel').waitFor();
+    // The bed's saved address (else the extension's default) set to --server; the run refuses to go on otherwise.
+    const want = a.server.replace(/\/+$/, '');
+    if (await page.inputValue('#vibevoice_tts_address') !== want) await page.fill('#vibevoice_tts_address', want);
+    const address = await page.inputValue('#vibevoice_tts_address');
+    if (address !== want) throw new Error(`the panel's Server address is ${address}, not --server ${want}`);
     if (!(await page.locator('#tts_enabled').isChecked())) await page.locator('#tts_enabled').check();
     // ST's auto generation speaks a chat's first message as it opens, in the voice
     // mapped before the run sets one: off, so each render is the narrate's own.

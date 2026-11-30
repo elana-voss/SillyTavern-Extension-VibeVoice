@@ -10,8 +10,8 @@
 // prints at most 10 summary lines; exits 1 when a render is flagged or failed.
 // Both servers are started by the caller.
 //
-// Usage: node tools/testbed/hear.mjs --texts <json> --out <folder>
-//   [--server http://127.0.0.1:8095] [--whisper http://127.0.0.1:8179]
+// Usage: node tools/testbed/hear.mjs --texts <json> --out <folder> --server <url> --whisper <url>
+// (no defaults: 8095 may be the owner's own voice server)
 //   [--threshold 0.8] [--language auto]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,14 +51,14 @@ export function distinct(records) {
 async function main() {
     const { values: a } = parseArgs({
         options: {
-            texts: { type: 'string' }, out: { type: 'string' }, server: { type: 'string', default: 'http://127.0.0.1:8095' },
-            whisper: { type: 'string', default: 'http://127.0.0.1:8179' }, threshold: { type: 'string', default: '0.8' },
+            texts: { type: 'string' }, out: { type: 'string' }, server: { type: 'string' },
+            whisper: { type: 'string' }, threshold: { type: 'string', default: '0.8' },
             language: { type: 'string', default: 'auto' },
         },
     });
     const threshold = Number(a.threshold);
-    if (!a.texts || !a.out || !(threshold > 0 && threshold <= 1)) {
-        console.error('Usage: node tools/testbed/hear.mjs --texts <json> --out <folder> [--server <url>] [--whisper <url>] [--threshold 0.8] [--language auto]');
+    if (!a.texts || !a.out || !a.server || !a.whisper || !(threshold > 0 && threshold <= 1)) {
+        console.error('Usage: node tools/testbed/hear.mjs --texts <json> --out <folder> --server <url> --whisper <url> [--threshold 0.8] [--language auto]');
         process.exit(2);
     }
     fs.mkdirSync(a.out, { recursive: true });
