@@ -20,7 +20,14 @@ export const MESSAGE = '"Good evening," Mira says. The rain has stopped. "Come i
 /** extra.display_text, which Narrate only the translated text reads (index.js:671). */
 const TRANSLATED = '"Guten Abend," sagt Mira. *Sie lächelt.*';
 const REGEX = '/The rain has stopped\\./g';
-const WARM_UP = 'A first line, so the next one counts as new.';
+/** Seraphina's first message, as ST's bundled card default/content/default_Seraphina.png has it, and its three quotes. */
+const SERAPHINA = '*You wake with a start, recalling the events that led you deep into the forest and the beasts that assailed you. The memories fade as your eyes adjust to the soft glow emanating around the room.* "Ah, you\'re awake at last. I was so worried, I found you bloodied and unconscious." *She walks over, clasping your hands in hers, warmth and comfort radiating from her touch as her lips form a soft, caring smile.* "The name\'s Seraphina, guardian of this forest — I\'ve healed your wounds as best I could with my magic. How are you feeling? I hope the tea helps restore your strength." *Her amber eyes search yours, filled with compassion and concern for your well being.* "Please, rest. You\'re safe here. I\'ll look after you, but you need to rest. My magic can only do so much to heal you."';
+const SERAPHINA_QUOTES = [
+    'Ah, you\'re awake at last. I was so worried, I found you bloodied and unconscious.',
+    'The name\'s Seraphina, guardian of this forest — I\'ve healed your wounds as best I could with my magic. How are you feeling? I hope the tea helps restore your strength.',
+    'Please, rest. You\'re safe here. I\'ll look after you, but you need to rest. My magic can only do so much to heal you.',
+];
+const WARM_UP ='A first line, so the next one counts as new.';
 
 // Every setting off (index.js:671-763): macros none (674), asterisks dropped but
 // their text kept (688), the image removed (707), whitespace collapsed (714).
@@ -34,7 +41,7 @@ const MIRA_ROWS = ['Mira ("Quotes")', 'Mira (*Text inside asterisks*)', 'Mira (O
  * pattern and playback rate, the message (`user`: the persona's; `extra`), how
  * it is spoken (`act`: narrate, auto, auto-user, off) and the texts wanted.
  */
-const setting = (name, label, { on = [], pattern = '', rate = 1, display = null, user = false, act = 'narrate' }, want) => ({
+const setting = (name, label, { on = [], pattern = '', rate = 1, display = null, user = false, act = 'narrate', message = MESSAGE }, want) => ({
     name,
     async run(t) {
         const [a] = t.VOICES;
@@ -58,7 +65,7 @@ const setting = (name, label, { on = [], pattern = '', rate = 1, display = null,
             await select.selectOption(a);
         }
         await t.page.waitForTimeout(500);
-        await speak(t, name, label, { display, user, act, rate }, want);
+        await speak(t, name, label, { display, user, act, rate, message }, want);
     },
 });
 
@@ -105,6 +112,11 @@ export const SETTINGS = [
     setting('auto-user-off', 'Auto generation, a persona message, Narrate user messages off', { on: ['#tts_auto_generation'], user: true, act: 'auto' }, []),
     setting('auto-user-on', 'Auto generation, a persona message, Narrate user messages on',
         { on: ['#tts_auto_generation', '#tts_narrate_user'], user: true, act: 'auto' }, [BASE]),
+    // The owner's settings (Only quotes, Multi-voice, Narrate by paragraphs both) on Seraphina's greeting
+    // (ST's bundled card): asterisks dropped (688), the quotes joined by " ... " (701-704), each quote a part
+    // and each " ... " a part of no letter (543-597), which is not sent.
+    setting('owner-seraphina', 'the owner\'s settings, Seraphina\'s greeting',
+        { on: ['#tts_narrate_quoted', MULTI, '#tts_narrate_by_paragraphs', '#tts_periodic_auto_generation'], message: SERAPHINA }, SERAPHINA_QUOTES),
     // 212-214: TTS off, the worker does nothing. Last: the queued job stays (it would play once TTS is on
     // again, an ST quirk), so the case reloads the page.
     setting('enabled-off', 'TTS disabled', { act: 'off' }, []),
@@ -133,7 +145,7 @@ async function settle(t, quiet = 4000) {
 }
 
 /** Pushes the message, speaks it as `act` says and checks the texts sent against `want`. */
-async function speak(t, name, label, { display, user, act, rate }, want) {
+async function speak(t, name, label, { display, user, act, rate, message }, want) {
     const { page } = t;
     const extra = display ? { display_text: display } : {};
     if (act === 'auto') {
@@ -146,7 +158,7 @@ async function speak(t, name, label, { display, user, act, rate }, want) {
     await t.silence();
     await t.toasts();
     const before = t.requests.length;
-    await t.pushMessage(MESSAGE, { user, extra });
+    await t.pushMessage(message, { user, extra });
     let rateSeen = null;
     if (act === 'auto') {
         await emitRendered(t, user);
