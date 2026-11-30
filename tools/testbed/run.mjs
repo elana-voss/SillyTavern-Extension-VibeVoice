@@ -2,7 +2,7 @@
 // copies the extension into the bed's third-party extensions folder, selects
 // VibeVoice in the TTS settings and checks what the panel shows (connected,
 // model, voices, Add voice open or why not); then per stage:
-//   on      upload --wav as --name through the panel's file chooser; preview
+//   on      upload --audio as --name through the panel's file chooser; preview
 //           --voice in ST's Available voices, press Reload, set a wrong
 //           Server address and back; give the bed's first character --voice
 //           and the second the uploaded one, narrate each one's last message;
@@ -49,7 +49,7 @@ const { values: a } = parseArgs({
     options: {
         stage: { type: 'string' }, bed: { type: 'string' }, pw: { type: 'string' }, shots: { type: 'string' },
         out: { type: 'string' }, st: { type: 'string', default: 'http://127.0.0.1:8001' },
-        server: { type: 'string' }, wav: { type: 'string' },
+        server: { type: 'string' }, audio: { type: 'string' },
         name: { type: 'string', default: 'Testbed Voice' }, voice: { type: 'string', default: 'VCTK-p226-man' },
         serverlog: { type: 'string' }, voices: { type: 'string', default: 'en-Carter_man,en-Emma' }, case: { type: 'string' },
     },
@@ -58,7 +58,7 @@ const USAGE = `Usage: node tools/testbed/run.mjs --stage on|upload|panel|off|sto
   --pw <folder whose node_modules holds playwright> --shots <folder>
   --server <the test's VibeVoice server; no default: 8095 may be the owner's own>
   [--out <log file>] [--st http://127.0.0.1:8001]
-  [--wav <file>, on and upload need it] [--name <new voice name>] [--voice <built-in voice>]
+  [--audio <WAV, MP3 or other audio file>, on and upload need it] [--name <new voice name>] [--voice <built-in voice>]
   [--voices <first>,<second>: stops05, voicemap05 and settings05 (the first), default en-Carter_man,en-Emma]
   [--case <name>: one case of stops05 (${STOPS.map(c => c.name).join(' ')})
                   or voicemap05 (${ASSIGNMENTS.map(c => c.name).join(' ')})
@@ -75,7 +75,7 @@ const LONG = 'The road to the old mill runs along the river for three miles, pas
     + 'hoping for the ones that fall. By the time the carts reach the mill the sun is low, the water is dark, '
     + 'and the miller has lit the lamps in every window so the drivers can find the yard.';
 const cases = (Object.hasOwn(CASES, a.stage) ? CASES[a.stage] : []).filter(c => !a.case || c.name === a.case);
-if (!STAGES.includes(a.stage) || !a.server || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.wav)
+if (!STAGES.includes(a.stage) || !a.server || !a.bed || !a.pw || !a.shots || (['on', 'upload'].includes(a.stage) && !a.audio)
     || VOICES.length !== 2 || VOICES.some(v => !v) || (a.case && cases.length === 0)) {
     console.error(USAGE);
     process.exit(2);
@@ -369,15 +369,21 @@ async function ensureCharacters(wanted) {
     await closeDialogs();
 }
 
-/** Picks the WAV through the panel's Choose button and uploads it as --name. */
+/**
+ * Picks --audio through the panel's Choose button and uploads it as --name;
+ * a file other than a WAV is first converted in the page ("Converting").
+ */
 async function uploadThroughPanel() {
-    check(await page.locator('#vibevoice_tts_choose').isVisible(), 'Choose WAV file button visible');
+    check(await page.locator('#vibevoice_tts_choose').isVisible(), 'Choose audio file button visible');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#vibevoice_tts_choose')]);
-    await chooser.setFiles(a.wav);
-    check(await panelText('vibevoice_tts_file_name') === path.basename(a.wav), `chosen file named: ${await panelText('vibevoice_tts_file_name')}`);
+    await chooser.setFiles(a.audio);
+    check(await panelText('vibevoice_tts_file_name') === path.basename(a.audio), `chosen file named: ${await panelText('vibevoice_tts_file_name')}`);
     await page.fill('#vibevoice_tts_name', a.name);
     await page.click('#vibevoice_tts_upload');
-    await page.waitForFunction(() => !/Adding/.test(document.getElementById('vibevoice_tts_upload_result')?.textContent ?? 'Adding'), null, { timeout: 60000 });
+    const first = await panelText('vibevoice_tts_upload_result');
+    const converts = !/\.wav$/i.test(a.audio);
+    check(first.startsWith(converts ? 'Converting' : 'Adding'), `first busy text: ${first}`);
+    await page.waitForFunction(() => !/Adding|Converting/.test(document.getElementById('vibevoice_tts_upload_result')?.textContent ?? 'Adding'), null, { timeout: 60000 });
     const result = await panelText('vibevoice_tts_upload_result');
     check(result.startsWith('Added'), `upload: ${result}`);
     await page.waitForTimeout(1500);
