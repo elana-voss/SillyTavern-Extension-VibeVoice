@@ -1,5 +1,5 @@
 // The VibeVoice panel inside ST's TTS settings: Server address, Status and
-// Add voice (a WAV file, a name, Upload). It only draws what the provider
+// Add voice (an audio file, a name, Upload). It only draws what the provider
 // (src/provider.mjs) tells it, the server's limits from its status included,
 // and passes the user's input back; its fixed texts come from src/client.mjs.
 import { CONNECT_FIRST } from './client.mjs';
@@ -16,12 +16,12 @@ export const PANEL_HTML = `
     <h4>Add voice</h4>
     <div id="vibevoice_tts_add_note" class="vibevoice-tts-hint"></div>
     <div id="vibevoice_tts_add_form" class="vibevoice-tts-add">
-        <div id="vibevoice_tts_file_hint">WAV file: a few seconds of one person speaking</div>
+        <div id="vibevoice_tts_file_hint">Audio file: a few seconds of one person speaking</div>
         <div class="vibevoice-tts-file">
-            <label id="vibevoice_tts_choose" for="vibevoice_tts_file" class="menu_button" role="button" tabindex="0" aria-describedby="vibevoice_tts_file_hint">Choose WAV file</label>
+            <label id="vibevoice_tts_choose" for="vibevoice_tts_file" class="menu_button" role="button" tabindex="0" aria-describedby="vibevoice_tts_file_hint">Choose audio file</label>
             <span id="vibevoice_tts_file_name"></span>
         </div>
-        <input id="vibevoice_tts_file" type="file" accept=".wav,audio/wav,audio/x-wav" hidden>
+        <input id="vibevoice_tts_file" type="file" accept="audio/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aac,.webm" hidden>
         <label for="vibevoice_tts_name">Name: letters, digits, spaces, - and _</label>
         <input id="vibevoice_tts_name" type="text" class="text_pole" autocomplete="off" spellcheck="false">
         <button id="vibevoice_tts_upload" type="button" class="menu_button">Upload</button>
@@ -90,7 +90,7 @@ export function createPanel(doc = document) {
         },
         showLimits(limits) {
             $('vibevoice_tts_file_hint').textContent =
-                `WAV file: a few seconds of one person speaking, at most ${limits.voiceSeconds} seconds`;
+                `Audio file: a few seconds of one person speaking, at most ${limits.voiceSeconds} seconds`;
             name.maxLength = limits.nameChars;
         },
         showUpload(kind, text) {
