@@ -10,9 +10,18 @@ let fake;
 before(async () => { fake = await startFake(); });
 after(async () => { await fake.close(); });
 
-/** A provider with a panel that records what it was told to show. */
-function make() {
-    const seen = { status: [], add: [], upload: [], cleared: 0, saved: 0, refreshed: 0, notified: [], played: [] };
+/** What the fake decoder gives: an AudioBuffer of 24 kHz stereo, `seconds` long. */
+const stereo = seconds => {
+    const left = new Float32Array(Math.round(seconds * 24000)).fill(0.5);
+    return { sampleRate: 24000, numberOfChannels: 2, length: left.length, getChannelData: c => (c ? new Float32Array(left.length) : left) };
+};
+
+/**
+ * A provider with a panel that records what it was told to show; `decode`
+ * fakes the browser's decodeAudioData (by default one second of stereo).
+ */
+function make(decode = async () => stereo(1)) {
+    const seen = { status: [], add: [], upload: [], cleared: 0, saved: 0, refreshed: 0, notified: [], played: [], decoded: 0 };
     const panel = {
         bind: h => { seen.handlers = h; },
         showStatus: (kind, text) => seen.status.push([kind, text]),
@@ -30,6 +39,7 @@ function make() {
         previewText: () => 'Preview.',
         play: async blob => { seen.played.push(blob); },
         notify: e => seen.notified.push(String(e)),
+        decodeAudio: bytes => { seen.decoded++; return decode(bytes); },
     });
     return { Provider, provider: new Provider(), seen };
 }
@@ -152,15 +162,16 @@ test('a new address is saved and checked; one that is not a web address is refus
     assert.equal(seen.refreshed, 1);
 });
 
-test('upload refused at entry: no file, not a WAV, larger or a name longer than the status allows, a bad name', async () => {
+test('upload refused at entry: no file, a file (WAV or not) larger or a name longer than the status allows, a bad name', async () => {
     const { provider, seen } = make();
     await provider.loadSettings({ address: fake.address });
     await provider.onUpload(null, 'Bob');
-    assert.deepEqual(seen.upload.at(-1), ['error', 'Choose a WAV file.']);
-    await provider.onUpload(wavFile('a.mp3'), 'Bob');
-    assert.match(seen.upload.at(-1)[1], /"a\.mp3" is not a WAV file/);
-    await provider.onUpload(new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.wav'), 'Bob');
-    assert.deepEqual(seen.upload.at(-1), ['error', 'The file is larger than the server takes (2 MB).']);
+    assert.deepEqual(seen.upload.at(-1), ['error', 'Choose an audio file.']);
+    for (const name of ['big.wav', 'big.mp3']) {
+        await provider.onUpload(new File([new Uint8Array(2 * 1024 * 1024 + 1)], name), 'Bob');
+        assert.deepEqual(seen.upload.at(-1), ['error', 'The file is larger than the server takes (2 MB).']);
+    }
+    assert.equal(seen.decoded, 0);
     await provider.onUpload(wavFile(), 'a'.repeat(21));
     assert.match(seen.upload.at(-1)[1], /at most 20 characters/);
     await provider.onUpload(wavFile(), 'Bob/1');
@@ -177,6 +188,51 @@ test('upload: the voice is added, the inputs cleared, status and ST\'s voice lis
     assert.equal(seen.cleared, 1);
     assert.deepEqual(seen.status.at(-1), ['ok', 'Connected: model 1.5B, 2 voices']);
     assert.equal(seen.refreshed, 1);
+});
+
+test('upload of a WAV: sent unchanged, nothing decoded', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    await provider.onUpload(wavFile('anna.WAV'), 'Anna');
+    const sent = fake.requests.at(-3).body;
+    assert.ok(sent.includes(silentWav()) && sent.includes('filename="anna.WAV"'));
+    assert.equal(seen.decoded, 0);
+    assert.deepEqual(seen.upload.map(u => u[1].split(' ')[0]), ['Adding', 'Added']);
+});
+
+test('upload of another audio file: converted to a 24 kHz 16-bit mono WAV, then added', async () => {
+    const { provider, seen } = make();
+    await provider.loadSettings({ address: fake.address });
+    await provider.onUpload(new File([new Uint8Array([1, 2, 3])], 'anna.mp3'), 'Anna');
+    assert.deepEqual(seen.upload, [
+        ['busy', 'Converting "anna.mp3"...'], ['busy', 'Adding "Anna"...'],
+        ['ok', 'Added the voice "Anna". Give it to a character in the voice list above.'],
+    ]);
+    const sent = fake.requests.at(-3).body;
+    const wav = sent.subarray(sent.indexOf('RIFF'));
+    assert.ok(sent.includes('filename="anna.wav"') && sent.includes('Content-Type: audio/wav'));
+    assert.deepEqual([wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34), wav.readUInt32LE(40)], [1, 24000, 16, 48000]);
+    assert.equal(wav.readInt16LE(44), 8192);
+});
+
+test('upload of a file the browser cannot read: told to convert it to WAV, nothing sent', async () => {
+    const { provider, seen } = make(async () => { throw new DOMException('Unable to decode audio data', 'EncodingError'); });
+    await provider.loadSettings({ address: fake.address });
+    const before = fake.requests.length;
+    await provider.onUpload(new File([new Uint8Array(3)], 'anna.m4a'), 'Anna');
+    assert.deepEqual(seen.upload.at(-1), ['error', '"anna.m4a" cannot be read as audio by this browser; convert it to WAV.']);
+    assert.equal(fake.requests.length, before);
+    assert.equal(seen.cleared, 0);
+});
+
+test('upload of a file whose WAV is larger than the server takes: refused, nothing sent', async () => {
+    const { provider, seen } = make(async () => stereo(44));
+    await provider.loadSettings({ address: fake.address });
+    const before = fake.requests.length;
+    await provider.onUpload(new File([new Uint8Array(3)], 'long.mp3'), 'Anna');
+    assert.deepEqual(seen.upload.at(-1), ['error', 'As WAV, "long.mp3" is larger than the server takes (2 MB); use a shorter clip.']);
+    assert.equal(fake.requests.length, before);
+    assert.equal(provider.uploading, false);
 });
 
 test('busy (503): the number of waiting renders the status gives is named', async () => {

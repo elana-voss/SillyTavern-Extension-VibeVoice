@@ -2,7 +2,7 @@
 // the user's input, what showAddVoice draws, and that dispose lets go of it.
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPanel } from '../src/panel.mjs';
+import { createPanel, PANEL_HTML } from '../src/panel.mjs';
 import { CONNECT_FIRST } from '../src/client.mjs';
 
 /** An element with what the panel uses of one: listeners, text, value, flags. */
@@ -57,14 +57,22 @@ test('bind fills the address and passes a typed address on after the pause, an u
         mock.timers.tick(800);
         assert.deepEqual(calls.address, ['http://10.0.0.2:8095']);
 
-        const wav = { name: 'anna.wav' };
-        el('vibevoice_tts_file').files = [wav];
+        const clip = { name: 'anna.mp3' };
+        el('vibevoice_tts_file').files = [clip];
         el('vibevoice_tts_name').value = 'Anna';
         el('vibevoice_tts_name').fire('keydown', { key: 'Enter' });
-        assert.deepEqual(calls.upload, [[wav, 'Anna']]);
+        assert.deepEqual(calls.upload, [[clip, 'Anna']]);
     } finally {
         mock.timers.reset();
     }
+});
+
+test('Add voice asks for an audio file: the chooser shows audio files, the hint the server\'s longest voice', () => {
+    assert.match(PANEL_HTML, />Choose audio file</);
+    assert.match(PANEL_HTML, /type="file" accept="audio\/\*,/);
+    const { el, panel } = bound();
+    panel.showLimits({ voiceSeconds: 60, nameChars: 20 });
+    assert.equal(el('vibevoice_tts_file_hint').textContent, 'Audio file: a few seconds of one person speaking, at most 60 seconds');
 });
 
 test('showAddVoice shows the form only when uploads are open, with the note for each state', () => {
